@@ -1,5 +1,6 @@
 'use client';
 
+import { safeHref } from '@/lib/safe-url';
 import { useMemo } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
@@ -12,6 +13,8 @@ import {
   User,
   Hash,
   FileText,
+  Tag,
+  Video,
 } from 'lucide-react';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -174,6 +177,25 @@ export function ManageAppointmentDetails({
           />
           <DetailRow icon={Mail} label="Booked by" value={appt.customer.name} sub={appt.customer.email} />
           <DetailRow icon={Hash} label="Duration" value={`${mins} minutes`} />
+          {appt.meetingType?.trim() ? (
+            <DetailRow icon={Tag} label="Meeting type" value={appt.meetingType.trim()} />
+          ) : null}
+          {appt.meetingLink?.trim() ? (
+            <DetailRow
+              icon={Video}
+              label="Meeting link"
+              value={
+                <a
+                  href={safeHref(appt.meetingLink) ?? undefined}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="break-all font-medium text-brand-700 hover:underline dark:text-brand-300"
+                >
+                  {appt.meetingLink.trim()}
+                </a>
+              }
+            />
+          ) : null}
         </dl>
 
         {appt.notes?.trim() ? (
@@ -311,7 +333,7 @@ function DetailRow({
 }: {
   icon: React.ComponentType<{ className?: string }>;
   label: string;
-  value: string;
+  value: React.ReactNode;
   sub?: string;
 }) {
   return (

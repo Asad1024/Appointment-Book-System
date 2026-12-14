@@ -122,6 +122,99 @@ export class ReportsService {
         totalAppointments: comparison.totalAppointments,
         totalRevenueCents: comparison.totalRevenueCents,
         cancellationRate: comparison.cancellationRate,
+        noShowRate: comparison.noShowRate,
+      },
+    };
+  }
+
+  /**
+   * Ops visibility: utilization (booked vs available staff time),
+   * no-show rate, and booking conversion proxies.
+   */
+  async opsVisibility(orgId: string, filters: ReportFilters) {
+    const range = this.resolveRange(filters);
+    const where = this.baseWhere(orgId, filters, range);
+    const appointments = await this.prisma.appointment.findMany({
+      where,
+      select: {
+        status: true,
+        startUtc: true,
+        endUtc: true,
+        source: true,
+        paymentStatus: true,
+        providerId: true,
+      },
+    });
+
+    const bookedMinutes = appointments
+      .filter((a) =>
+        [
+          AppointmentStatus.CONFIRMED,
+          AppointmentStatus.CHECKED_IN,
+          AppointmentStatus.COMPLETED,
+          AppointmentStatus.NO_SHOW,
+        ].includes(a.status as AppointmentStatus),
+      )
+      .reduce(
+        (sum, a) => sum + Math.max(0, (a.endUtc.getTime() - a.startUtc.getTime()) / 60000),
+        0,
+      );
+
+    const providerFilter = filters.providerId
+      ? { id: filters.providerId }
+      : filters.locationId
+        ? { locationId: filters.locationId }
+        : { organizationId: orgId };
+    const providers = await this.prisma.provider.findMany({
+      where: { ...providerFilter, isActive: true, archivedAt: null },
+      select: { id: true },
+    });
+    const daySpan = Math.max(
+      1,
+      Math.ceil((range.end.getTime() - range.start.getTime()) / (24 * 60 * 60 * 1000)),
+    );
+    // Approximate capacity: 8 working hours/day per active provider in range.
+    const availableMinutes = providers.length * daySpan * 8 * 60;
+    const utilizationRate = availableMinutes
+      ? this.round2((bookedMinutes / availableMinutes) * 100)
+      : 0;
+
+    const total = appointments.length;
+    const noShows = appointments.filter((a) => a.status === AppointmentStatus.NO_SHOW).length;
+    const completed = appointments.filter((a) => a.status === AppointmentStatus.COMPLETED).length;
+    const cancelled = appointments.filter((a) => a.status === AppointmentStatus.CANCELLED).length;
+    const webBookings = appointments.filter((a) => a.source === 'web').length;
+    const adminBookings = appointments.filter((a) => a.source === 'admin').length;
+    const paidOrDeposit = appointments.filter((a) =>
+      ['paid', 'deposit_paid', 'balance_due'].includes(a.paymentStatus),
+    ).length;
+
+    const keptOrCompleted = completed + appointments.filter((a) => a.status === AppointmentStatus.CONFIRMED).length;
+    const conversionRate = total
+      ? this.round2((keptOrCompleted / total) * 100)
+      : 0;
+
+    return {
+      dateRange: { start: range.startIso, end: range.endIso },
+      utilization: {
+        bookedMinutes: Math.round(bookedMinutes),
+        availableMinutes,
+        utilizationRate,
+        activeProviders: providers.length,
+      },
+      noShow: {
+        noShows,
+        noShowRate: total ? this.round2((noShows / total) * 100) : 0,
+      },
+      conversion: {
+        totalAppointments: total,
+        completed,
+        cancelled,
+        webBookings,
+        adminBookings,
+        paidOrDeposit,
+        /** Completed+confirmed share of all statuses in range (proxy until funnel events exist). */
+        conversionRate,
       },
     };
   }

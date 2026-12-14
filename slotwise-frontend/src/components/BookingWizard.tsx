@@ -1,5 +1,6 @@
 'use client';
 
+import { safeNavigableUrl } from '@/lib/safe-url';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Controller, useForm } from 'react-hook-form';
@@ -60,6 +61,7 @@ import { ReminderPreferencesEditor } from '@/components/shared/ReminderPreferenc
 import {
   DEFAULT_REMINDER_OFFSETS_MINUTES,
   STAFF_ROLES,
+  chargeAmountCents,
   filterReminderOffsetsToAllowed,
   getApplicableReminderOffsets,
   pickReminderSelectionForAppointment,
@@ -90,6 +92,8 @@ type Service = {
   description?: string;
   productKey?: string;
   priceCents?: number | null;
+  depositCents?: number | null;
+  depositRequired?: boolean;
   intakeFields?: IntakeField[];
 };
 type Provider = { id: string; name: string };
@@ -116,6 +120,8 @@ export type BookingParams = {
   customerName?: string;
   customerEmail?: string;
   customerPhone?: string;
+  meetingLink?: string;
+  meetingType?: string;
   handoffKey?: string;
   /** Opened from external CRM — no logged-in prefill; minimal chrome */
   partner?: boolean;
@@ -126,7 +132,8 @@ const BASE_STEPS = ['Service', 'Staff', 'Date & time', 'Details', 'Confirm'];
 const WIZARD_STORAGE_KEY = 'slotwise_booking_wizard';
 const CHAT_BOOKING_HANDOFF_VERSION = 1;
 const CHAT_BOOKING_HANDOFF_PREFIX = `slotwise-chat-booking-handoff:v${CHAT_BOOKING_HANDOFF_VERSION}`;
-const BOOKING_PAYMENTS_ENABLED = false;
+const BOOKING_PAYMENTS_ENABLED =
+  process.env.NEXT_PUBLIC_BOOKING_PAYMENTS_ENABLED === 'true';
 
 type DetailsFormValues = BookingDetailsFormValues;
 
@@ -233,6 +240,10 @@ export function BookingWizard({ params }: { params: BookingParams }) {
   const [reminderSelectedMinutes, setReminderSelectedMinutes] = useState<number[]>([
     ...DEFAULT_REMINDER_OFFSETS_MINUTES,
   ]);
+  const [recurrenceFrequency, setRecurrenceFrequency] = useState<'none' | 'weekly' | 'biweekly' | 'monthly'>(
+    'none',
+  );
+  const [recurrenceCount, setRecurrenceCount] = useState(4);
 
   const locations = ctx?.locations ?? [];
   const hasLocationStep = locations.length > 1;
@@ -262,7 +273,16 @@ export function BookingWizard({ params }: { params: BookingParams }) {
   }, [startUtc, locationReminderDefaults]);
 
   const priceCents = selectedService?.priceCents ?? 0;
-  const needsPayment = BOOKING_PAYMENTS_ENABLED && priceCents > 0;
+  const charge = chargeAmountCents({
+    priceCents,
+    depositCents: selectedService?.depositCents,
+    collectDepositOnly: Boolean(
+      selectedService?.depositRequired && (selectedService?.depositCents ?? 0) > 0,
+    ),
+  });
+  const chargeCents = charge.amountCents;
+  const needsPayment = BOOKING_PAYMENTS_ENABLED && chargeCents > 0;
+  const isSeries = recurrenceFrequency !== 'none' && recurrenceCount > 1;
   const bookingCurrency = normalizeBookingCurrency(ctx?.branding?.currency);
 
   const loadContext = useCallback(
@@ -796,6 +816,12 @@ export function BookingWizard({ params }: { params: BookingParams }) {
             ref: params.ref,
           }),
           intakeResponses: JSON.stringify(intakePayload()),
+          ...(isSeries
+            ? {
+                recurrenceFrequency,
+                recurrenceCount: String(recurrenceCount),
+              }
+            : {}),
         }),
       });
 
@@ -893,13 +919,23 @@ export function BookingWizard({ params }: { params: BookingParams }) {
           remindersEnabled:
             allowedReminders.length > 0 ? remindersEnabled && effectiveReminderMinutes.length > 0 : false,
           reminderOffsetsMinutes: effectiveReminderMinutes,
+          meetingLink: params.meetingLink?.trim() || undefined,
+          meetingType: params.meetingType?.trim() || undefined,
+          ...(isSeries
+            ? {
+                recurrenceFrequency,
+                recurrenceCount,
+              }
+            : {}),
         }),
       });
       sessionStorage.removeItem(WIZARD_STORAGE_KEY);
       setConfirmed(result);
       toast.success('Appointment booked successfully');
-      if (params.returnUrl && typeof window !== 'undefined') {
-        const url = new URL(params.returnUrl);
+      // Only http(s) targets; an unparsable returnUrl must not turn a
+      // successful booking into a "Booking failed" error.
+      const url = typeof window !== 'undefined' ? safeNavigableUrl(params.returnUrl) : null;
+      if (url) {
         url.searchParams.set('booked', 'true');
         url.searchParams.set('appointmentId', String(result.id ?? ''));
         setTimeout(() => {
@@ -1469,7 +1505,20 @@ export function BookingWizard({ params }: { params: BookingParams }) {
                       ['Email', customerEmail || 'Missing'],
                       ['Phone', customerPhone || 'Missing'],
                       ...(needsPayment
-                        ? [['Price', formatMoneyFromCents(priceCents, bookingCurrency)] as const]
+                        ? [
+                            [
+                              chargeCents < priceCents ? 'Due now (deposit)' : 'Price',
+                              formatMoneyFromCents(chargeCents, bookingCurrency),
+                            ] as const,
+                          ]
+                        : []),
+                      ...(isSeries
+                        ? [
+                            [
+                              'Repeats',
+                              `${recurrenceFrequency} × ${recurrenceCount}`,
+                            ] as const,
+                          ]
                         : []),
                     ].map(([label, value]) => (
                       <div key={label} className="flex justify-between gap-4 px-4 py-3 text-sm">
@@ -1478,6 +1527,37 @@ export function BookingWizard({ params }: { params: BookingParams }) {
                       </div>
                     ))}
                   </dl>
+                  <div className="mt-4 space-y-3 rounded-xl border border-slate-100 p-4 dark:border-slate-800">
+                    <Label>Repeat appointment</Label>
+                    <select
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                      value={recurrenceFrequency}
+                      onChange={(e) =>
+                        setRecurrenceFrequency(
+                          e.target.value as 'none' | 'weekly' | 'biweekly' | 'monthly',
+                        )
+                      }
+                    >
+                      <option value="none">Does not repeat</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="biweekly">Every 2 weeks</option>
+                      <option value="monthly">Monthly</option>
+                    </select>
+                    {recurrenceFrequency !== 'none' && (
+                      <div>
+                        <Label>Number of visits</Label>
+                        <Input
+                          type="number"
+                          min={2}
+                          max={26}
+                          value={recurrenceCount}
+                          onChange={(e) =>
+                            setRecurrenceCount(Math.min(26, Math.max(2, Number(e.target.value) || 2)))
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
                   {needsPayment && (
                     <p className="mt-4 text-sm text-text-secondary">
                       You will pay securely on Stripe, then your appointment is confirmed automatically.
@@ -1493,8 +1573,10 @@ export function BookingWizard({ params }: { params: BookingParams }) {
                     {loading
                       ? 'Please wait...'
                       : needsPayment
-                        ? `Pay & book (${formatMoneyFromCents(priceCents, bookingCurrency)})`
-                        : 'Confirm appointment'}
+                        ? `Pay & book (${formatMoneyFromCents(chargeCents, bookingCurrency)})`
+                        : isSeries
+                          ? `Confirm ${recurrenceCount} appointments`
+                          : 'Confirm appointment'}
                   </Button>
                   <WizardStepNav
                     onBack={goBack}

@@ -169,6 +169,19 @@ export class StripeService {
     cancelUrl: string;
     metadata: Record<string, string>;
   }): Promise<string> {
+    const session = await this.createPaymentCheckoutSession(params);
+    return session.url;
+  }
+
+  async createPaymentCheckoutSession(params: {
+    amountCents: number;
+    currency: string;
+    serviceName: string;
+    customerEmail: string;
+    successUrl: string;
+    cancelUrl: string;
+    metadata: Record<string, string>;
+  }): Promise<{ id: string; url: string }> {
     const client = this.getOrCreateClient();
     if (!client) {
       throw new BadRequestException('Stripe is not configured');
@@ -190,14 +203,17 @@ export class StripeService {
       ],
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
-      metadata: { bookingType: 'appointment', ...params.metadata },
+      metadata: {
+        bookingType: params.metadata.bookingType ?? 'appointment',
+        ...params.metadata,
+      },
     });
 
-    if (!session.url) {
+    if (!session.url || !session.id) {
       throw new BadRequestException('Stripe did not return a checkout URL');
     }
 
-    return session.url;
+    return { id: session.id, url: session.url };
   }
 
   async retrieveCheckoutSession(sessionId: string) {

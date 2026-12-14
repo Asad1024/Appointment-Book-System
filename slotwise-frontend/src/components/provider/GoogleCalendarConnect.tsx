@@ -1,11 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Calendar, Link2, Unlink } from 'lucide-react';
+import { CheckCircle2, Link2, Unlink } from 'lucide-react';
+import { SiGooglecalendar } from 'react-icons/si';
 import { toast } from 'sonner';
-import { apiAuth, getApiUrl } from '@/lib/api';
+import { apiAuth } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
+import { cn } from '@/lib/utils';
 
 type Status = {
   connected: boolean;
@@ -47,8 +49,13 @@ export function GoogleCalendarConnect() {
     }
   }, [load]);
 
-  function connect() {
-    window.location.href = `${getApiUrl()}/integrations/google/connect`;
+  async function connect() {
+    try {
+      const { url } = await apiAuth<{ url: string }>('/integrations/google/connect');
+      window.location.href = url;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not start Google connect');
+    }
   }
 
   async function disconnect() {
@@ -64,35 +71,65 @@ export function GoogleCalendarConnect() {
     }
   }
 
+  const connected = Boolean(status?.connected);
+
   return (
-    <Card className="mb-8">
-      <CardBody className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary-50 text-primary-600 dark:bg-primary-950 dark:text-primary-400">
-            <Calendar className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="font-medium text-text-primary">Google Calendar</p>
-            <p className="text-sm text-text-secondary">
-              {loading
-                ? 'Checking connection…'
-                : status?.connected
-                  ? 'New bookings sync to your Google Calendar automatically.'
-                  : 'Connect so appointments from this site appear on your calendar.'}
-            </p>
-          </div>
+    <Card
+      className={cn(
+        'h-full overflow-hidden border-orange-200/80 dark:border-orange-900/50',
+        connected && 'ring-1 ring-orange-200/70 dark:ring-orange-900/40',
+      )}
+    >
+      <CardBody className="flex h-full flex-col p-5 sm:p-6">
+        <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-white p-2.5 shadow-sm ring-1 ring-orange-200 dark:bg-slate-900 dark:ring-orange-900/50">
+          <SiGooglecalendar className="h-8 w-8 text-[#4285F4]" aria-hidden />
         </div>
-        {loading ? null : status?.connected ? (
-          <Button variant="outline" size="sm" loading={disconnecting} onClick={() => void disconnect()}>
-            <Unlink className="mr-2 h-4 w-4" />
-            Disconnect
-          </Button>
-        ) : (
-          <Button size="sm" onClick={connect}>
-            <Link2 className="mr-2 h-4 w-4" />
-            Connect Google Calendar
-          </Button>
-        )}
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <p className="font-semibold text-text-primary">Google Calendar</p>
+          {loading ? null : connected ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+              <CheckCircle2 className="h-3 w-3" />
+              Connected
+            </span>
+          ) : (
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              Not connected
+            </span>
+          )}
+        </div>
+
+        <p className="mt-2 flex-1 text-sm text-text-secondary">
+          {loading
+            ? 'Checking connection…'
+            : connected
+              ? 'Slotwise bookings sync to Google Calendar, and Google events appear on your calendar.'
+              : 'Connect Google Calendar to sync bookings and show Google events in Slotwise.'}
+        </p>
+
+        <div className="mt-5">
+          {loading ? null : connected ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full"
+              loading={disconnecting}
+              onClick={() => void disconnect()}
+            >
+              <Unlink className="mr-2 h-4 w-4" />
+              Disconnect
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              className="w-full bg-[#4285F4] hover:bg-[#3367D6]"
+              onClick={() => void connect()}
+            >
+              <Link2 className="mr-2 h-4 w-4" />
+              Connect Google Calendar
+            </Button>
+          )}
+        </div>
       </CardBody>
     </Card>
   );

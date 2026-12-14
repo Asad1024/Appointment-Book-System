@@ -54,6 +54,9 @@ export type CalendarAppointment = {
   service: { name: string; durationMinutes?: number };
   provider: { id: string; name: string };
   location?: { id: string; name: string };
+  /** External Google/Outlook overlay — not a Slotwise appointment */
+  readOnly?: boolean;
+  source?: 'slotwise' | 'google' | 'microsoft';
 };
 
 export const STATUS_COLORS: Record<
@@ -101,6 +104,20 @@ export const STATUS_COLORS: Record<
     border: 'border-rose-200',
     accent: 'border-l-rose-500',
     dot: 'bg-rose-500',
+  },
+  google: {
+    bg: 'bg-orange-50',
+    text: 'text-orange-950',
+    border: 'border-orange-300',
+    accent: 'border-l-orange-500',
+    dot: 'bg-orange-500',
+  },
+  outlook: {
+    bg: 'bg-teal-50',
+    text: 'text-teal-950',
+    border: 'border-teal-300',
+    accent: 'border-l-teal-600',
+    dot: 'bg-teal-600',
   },
 };
 

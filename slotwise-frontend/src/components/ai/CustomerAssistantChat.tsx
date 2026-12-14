@@ -1,5 +1,6 @@
 'use client';
 
+import { safeHref } from '@/lib/safe-url';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { formatInTimeZone } from 'date-fns-tz';
@@ -1452,6 +1453,8 @@ export function CustomerAssistantChat({ context, primaryColor = '#4f46e5', onAct
     };
 
     if (action.type === 'openUrl') {
+      // Links come from the server's AI reply: only follow http(s) or same-site paths.
+      if (!safeHref(action.payload.href)) return;
       if (action.payload.href.includes('/book')) {
         openBookingPageWithOptionalHandoff(action.payload.href);
       } else {

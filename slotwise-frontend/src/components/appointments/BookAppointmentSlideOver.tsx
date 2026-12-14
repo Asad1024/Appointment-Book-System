@@ -91,6 +91,8 @@ export function BookAppointmentSlideOver({
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [notes, setNotes] = useState('');
+  const [meetingLink, setMeetingLink] = useState('');
+  const [meetingType, setMeetingType] = useState('');
   const [createLoading, setCreateLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -346,6 +348,8 @@ export function BookAppointmentSlideOver({
           customerPhone: cleanPhone,
           customerTimezone: slotTimezone || locationTimezone,
           notes: notes.trim() || undefined,
+          meetingLink: meetingLink.trim() || undefined,
+          meetingType: meetingType.trim() || undefined,
           idempotencyKey: createIdempotencyKey(),
         }),
       });
@@ -366,6 +370,8 @@ export function BookAppointmentSlideOver({
       setCustomerEmail('');
       setCustomerPhone('');
       setNotes('');
+      setMeetingLink('');
+      setMeetingType('');
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('slotwise:appointment-created', {
@@ -594,6 +600,30 @@ export function BookAppointmentSlideOver({
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
                         placeholder="Internal notes"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div>
+                      <Label htmlFor="book-meeting-link">Meeting link (optional)</Label>
+                      <Input
+                        id="book-meeting-link"
+                        className="mt-1.5"
+                        type="url"
+                        value={meetingLink}
+                        onChange={(e) => setMeetingLink(e.target.value)}
+                        placeholder="https://meet.google.com/abc-defg-hij"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="book-meeting-type">Meeting type (optional)</Label>
+                      <Input
+                        id="book-meeting-type"
+                        className="mt-1.5"
+                        value={meetingType}
+                        onChange={(e) => setMeetingType(e.target.value)}
+                        placeholder="Team meeting, Demo, etc."
                       />
                     </div>
                   </div>

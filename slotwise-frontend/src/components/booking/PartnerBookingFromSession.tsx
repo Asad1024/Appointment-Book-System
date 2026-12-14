@@ -16,6 +16,8 @@ export function PartnerBookingFromSession({ session }: { session: PartnerBooking
     customerName: session.customerName ?? undefined,
     customerEmail: session.customerEmail ?? undefined,
     customerPhone: session.customerPhone ?? undefined,
+    meetingLink: session.meetingLink ?? undefined,
+    meetingType: session.meetingType ?? undefined,
     partner: true as const,
   };
 

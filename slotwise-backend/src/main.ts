@@ -2,37 +2,46 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { GlobalHttpExceptionFilter } from './common/http-exception.filter';
-
-function isAllowedCorsOrigin(origin: string, allowedOrigins: string[]) {
-  if (allowedOrigins.includes(origin)) return true;
-
-  let parsedOrigin: URL;
-  try {
-    parsedOrigin = new URL(origin);
-  } catch {
-    return false;
-  }
-
-  return allowedOrigins.some((allowed) => {
-    try {
-      const parsedAllowed = new URL(allowed);
-      return (
-        parsedOrigin.protocol === parsedAllowed.protocol &&
-        parsedOrigin.hostname.endsWith(`.${parsedAllowed.hostname}`)
-      );
-    } catch {
-      return false;
-    }
-  });
-}
+import { isAllowedCorsOrigin } from './common/cors';
+import { loadEnvFiles } from './common/load-env';
+import { assertValidSecrets, isSwaggerEnabled } from './common/validate-env';
+import { initApiSentry } from './common/sentry';
 
 async function bootstrap() {
+  loadEnvFiles();
+  initApiSentry();
+  const secrets = assertValidSecrets();
+  // Ensure dependent modules read normalized values (no empty refresh/csrf).
+  process.env.JWT_SECRET = secrets.jwtSecret;
+  process.env.JWT_REFRESH_SECRET = secrets.jwtRefreshSecret;
+  process.env.CSRF_SECRET = secrets.csrfSecret;
+
   const app = await NestFactory.create(AppModule, {
     logger: ['error', 'warn'],
     rawBody: true,
   });
+
+  app.use(
+    helmet({
+      // API serves JSON; CSP is mainly for browsers hitting docs/HTML.
+      contentSecurityPolicy: isSwaggerEnabled()
+        ? {
+            useDefaults: true,
+            directives: {
+              'script-src': ["'self'", "'unsafe-inline'"],
+              'style-src': ["'self'", "'unsafe-inline'"],
+              'img-src': ["'self'", 'data:', 'https:'],
+            },
+          }
+        : false,
+      // Cross-origin frontend (WEB_URL) calls this API with cookies.
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+    }),
+  );
   app.use(cookieParser());
   app.useGlobalFilters(new GlobalHttpExceptionFilter());
   app.useGlobalPipes(
@@ -68,7 +77,8 @@ async function bootstrap() {
     credentials: true,
   });
 
-  if (process.env.SWAGGER_ENABLED !== 'false') {
+  const swaggerOn = isSwaggerEnabled();
+  if (swaggerOn) {
     const config = new DocumentBuilder()
       .setTitle('Appointment Booking API')
       .setVersion('1.0')
@@ -80,9 +90,12 @@ async function bootstrap() {
   const port = Number(process.env.API_PORT) || 3003;
   await app.listen(port);
   console.log(`API running on http://localhost:${port}`);
-  if (process.env.SWAGGER_ENABLED !== 'false') {
+  if (swaggerOn) {
     console.log(`Swagger: http://localhost:${port}/api/docs`);
   }
 }
 
-bootstrap();
+bootstrap().catch((err) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});

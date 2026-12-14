@@ -14,6 +14,8 @@ type AppointmentForWebhook = {
   rescheduleCount: number;
   metadata?: string | null;
   returnUrl?: string | null;
+  meetingLink?: string | null;
+  meetingType?: string | null;
   customer: { email: string; name: string };
   service: { name: string };
   provider: { name: string };
@@ -79,6 +81,8 @@ export function buildAppointmentWebhookPayload(
     source: appt.source,
     rescheduleCount: appt.rescheduleCount,
     returnUrl: appt.returnUrl ?? null,
+    meetingLink: appt.meetingLink ?? null,
+    meetingType: appt.meetingType ?? null,
     ...viewLinks,
     ...(ref ? { ref } : {}),
     ...extras,

@@ -71,4 +71,13 @@ export class BookingCheckoutDto {
   @IsOptional()
   @IsString()
   metadata?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  recurrenceFrequency?: string;
+
+  @IsOptional()
+  @IsString()
+  recurrenceCount?: string;
 }

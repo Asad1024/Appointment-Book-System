@@ -1,4 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  WEB_SESSION_COOKIE,
+  getWebSessionSecret,
+  isProtectedStaffPath,
+  loginPathForProtectedArea,
+  parseWebSessionValue,
+  roleAllowedForPath,
+} from '@/lib/web-session';
 
 const RESERVED_SUBDOMAINS = new Set([
   'www',
@@ -11,6 +19,7 @@ const RESERVED_ROOT_PATHS = new Set([
   'account',
   'admin',
   'api',
+  'auth',
   'b',
   'book',
   'customer',
@@ -113,7 +122,36 @@ function redirectLegacyOrgQuery(req: NextRequest, hostTenantSlug: string | null)
   return NextResponse.redirect(url);
 }
 
-export function middleware(req: NextRequest) {
+async function enforceStaffGate(
+  req: NextRequest,
+  appPathname: string,
+): Promise<NextResponse | null> {
+  if (!isProtectedStaffPath(appPathname)) return null;
+
+  try {
+    const raw = req.cookies.get(WEB_SESSION_COOKIE)?.value;
+    const session = await parseWebSessionValue(raw, getWebSessionSecret());
+    if (session && roleAllowedForPath(appPathname, session.role)) {
+      return null;
+    }
+  } catch {
+    // Missing secret / bad cookie → treat as unauthenticated.
+  }
+
+  const loginPath = loginPathForProtectedArea(appPathname);
+  const url = req.nextUrl.clone();
+  const [pathOnly, query = ''] = loginPath.split('?');
+  url.pathname = pathOnly || '/login';
+  url.search = query ? `?${query}` : '';
+  // Preserve tenant rewrite context for /{org}/admin/... callers.
+  const pathTenant = splitTenantPath(req.nextUrl.pathname);
+  if (pathTenant) {
+    url.pathname = cleanTenantPath(url.pathname, pathTenant.tenantSlug);
+  }
+  return NextResponse.redirect(url);
+}
+
+export async function middleware(req: NextRequest) {
   const pathname = req.nextUrl.pathname;
   if (isStaticAsset(pathname)) return NextResponse.next();
 
@@ -139,6 +177,9 @@ export function middleware(req: NextRequest) {
       url.pathname = cleanTenantPath('/register', pathTenant.tenantSlug);
       return NextResponse.redirect(url);
     }
+
+    const gate = await enforceStaffGate(req, pathTenant.appPathname);
+    if (gate) return gate;
 
     const url = req.nextUrl.clone();
     const loginAlias = loginAliasMeta(pathTenant.appPathname);
@@ -179,6 +220,10 @@ export function middleware(req: NextRequest) {
     }
     return NextResponse.rewrite(url);
   }
+
+  const gate = await enforceStaffGate(req, pathname);
+  if (gate) return gate;
+
   if (!tenantSlug) return NextResponse.next();
 
   if (req.nextUrl.searchParams.has('org')) {

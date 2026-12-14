@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { BillingService } from './billing.service';
 import { StripeService } from '../payments/stripe.service';
+import { PaymentsService } from '../payments/payments.service';
 
 type StripeWebhookEvent = {
   type: string;
@@ -14,6 +15,7 @@ export class StripeWebhookService {
   constructor(
     private stripe: StripeService,
     private billing: BillingService,
+    private payments: PaymentsService,
   ) {}
 
   async handleEvent(event: StripeWebhookEvent): Promise<void> {
@@ -66,6 +68,14 @@ export class StripeWebhookService {
     const meta = session.metadata as Record<string, unknown> | undefined;
     if (meta?.bookingType === 'appointment') {
       this.logger.log(`Booking checkout completed: ${String(session.id ?? '')}`);
+      return;
+    }
+    if (meta?.bookingType === 'no_show_fee') {
+      const appointmentId = meta.appointmentId;
+      if (typeof appointmentId === 'string' && typeof session.id === 'string') {
+        await this.payments.markNoShowFeePaid(appointmentId, session.id);
+        this.logger.log(`No-show fee paid for appointment ${appointmentId}`);
+      }
       return;
     }
 

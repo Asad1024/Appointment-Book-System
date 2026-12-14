@@ -14,12 +14,14 @@ import {
   subWeeks,
 } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
-import { ChevronLeft, ChevronRight, UserX } from 'lucide-react';
-import { getInitials } from '@/components/shared/InitialsAvatar';
+import { ChevronLeft, ChevronRight, Loader2, UserX } from 'lucide-react';
+import { PiMicrosoftOutlookLogoFill } from 'react-icons/pi';
+import { SiGooglecalendar } from 'react-icons/si';
+import { PLATFORM_LOGO_PATH } from '@/lib/brand';
+import { apiAuth } from '@/lib/api';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/skeleton';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { cn } from '@/lib/utils';
 import {
@@ -56,6 +58,10 @@ import {
 
 export type { CalendarAppointment, CalendarView };
 
+export type CalendarSourceKey = 'slotwise' | 'google' | 'outlook';
+
+export type CalendarSourceFilters = Record<CalendarSourceKey, boolean>;
+
 type Props = {
   appointments: CalendarAppointment[];
   loading?: boolean;
@@ -69,6 +75,10 @@ type Props = {
   onRangeChange: (startIso: string, endIso: string) => void;
   /** When set, scroll the calendar to this appointment (e.g. after staff books). */
   focusStartUtc?: string | null;
+  sourceFilters?: CalendarSourceFilters;
+  onSourceFiltersChange?: (next: CalendarSourceFilters) => void;
+  /** Which external calendars are connected — controls top filters + bottom legend. */
+  connectedSources?: { google: boolean; outlook: boolean };
 };
 
 const MONTH_CELL_MAX_VISIBLE = 3;
@@ -141,6 +151,24 @@ const STATUS_BOOKING_TONES: Record<string, BookingTone> = {
     nameText: 'text-rose-800',
     emptyText: 'text-rose-500',
   },
+  google: {
+    shell: 'border-orange-300 border-l-orange-500 bg-orange-50/90',
+    typeText: 'text-orange-800',
+    timeText: 'text-orange-950',
+    avatarBg: 'bg-white',
+    avatarText: 'text-orange-600',
+    nameText: 'text-orange-900',
+    emptyText: 'text-orange-500',
+  },
+  outlook: {
+    shell: 'border-teal-300 border-l-teal-600 bg-teal-50/90',
+    typeText: 'text-teal-800',
+    timeText: 'text-teal-950',
+    avatarBg: 'bg-white',
+    avatarText: 'text-teal-700',
+    nameText: 'text-teal-900',
+    emptyText: 'text-teal-600',
+  },
 };
 
 const DEFAULT_BOOKING_TONE: BookingTone = {
@@ -168,10 +196,52 @@ function bookingCardTimeRange(startUtc: string, endUtc: string, timezone: string
   return `${start} – ${end}`;
 }
 
-function bookingCardInitials(name: string) {
-  const trimmed = name.trim();
-  if (!trimmed) return '?';
-  return getInitials(trimmed);
+function ExternalSourceIcon({ source, className }: { source?: string; className?: string }) {
+  if (source === 'microsoft' || source === 'outlook') {
+    return <PiMicrosoftOutlookLogoFill className={cn('h-5 w-5 text-[#0078D4]', className)} aria-hidden />;
+  }
+  return <SiGooglecalendar className={cn('h-5 w-5 text-[#4285F4]', className)} aria-hidden />;
+}
+
+function SlotwiseLogoMark({ className }: { className?: string }) {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={PLATFORM_LOGO_PATH}
+      alt=""
+      className={cn('h-5 w-5 shrink-0 object-contain', className)}
+      aria-hidden
+    />
+  );
+}
+
+function SourceMark({
+  appt,
+  className,
+}: {
+  appt: Pick<CalendarAppointment, 'readOnly' | 'source' | 'status'>;
+  className?: string;
+}) {
+  const isExternal = Boolean(appt.readOnly) || appt.source === 'google' || appt.source === 'microsoft';
+  if (isExternal) {
+    return <ExternalSourceIcon source={appt.source ?? appt.status} className={className} />;
+  }
+  return <SlotwiseLogoMark className={className} />;
+}
+
+function SourceIconBadge({
+  appt,
+}: {
+  appt: Pick<CalendarAppointment, 'readOnly' | 'source' | 'status'>;
+}) {
+  return (
+    <span
+      className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-white p-1 shadow-sm"
+      aria-hidden
+    >
+      <SourceMark appt={appt} className="h-4 w-4" />
+    </span>
+  );
 }
 
 function BookingCardContent({
@@ -185,31 +255,36 @@ function BookingCardContent({
 }) {
   const clientName = appt.customer?.name?.trim() ?? '';
   const bookingType = appt.service?.name?.trim() ?? '';
-  const hasName = clientName.length > 0;
   const hasType = bookingType.length > 0;
-  const typeLabel = bookingType || 'Booking';
+  const isExternal = Boolean(appt.readOnly) || appt.source === 'google' || appt.source === 'microsoft';
+  const typeLabel = isExternal
+    ? appt.source === 'microsoft'
+      ? 'Microsoft Outlook'
+      : 'Google Calendar'
+    : bookingType || 'Booking';
   const timeRange = bookingCardTimeRange(appt.startUtc, appt.endUtc, timezone);
+  const titleText = isExternal ? clientName || typeLabel : clientName;
 
   return (
     <div className="flex min-h-fit w-full flex-col gap-0.5">
-      <p className={cn('line-clamp-2 break-words text-[10px] font-medium uppercase leading-snug tracking-[0.06em]', tone.typeText)}>
-        {typeLabel}
-      </p>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <SourceIconBadge appt={appt} />
+        <p
+          className={cn(
+            'min-w-0 flex-1 line-clamp-2 break-words text-[10px] font-medium uppercase leading-snug tracking-[0.06em]',
+            tone.typeText,
+          )}
+        >
+          {typeLabel}
+        </p>
+      </div>
       <p className={cn('shrink-0 whitespace-nowrap text-[13px] font-medium leading-tight', tone.timeText)}>
         {timeRange}
       </p>
-      {hasName ? (
-        <div className="mt-0.5 flex min-w-0 shrink-0 items-center gap-1.5">
-          <span
-            className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-medium leading-none', tone.avatarBg, tone.avatarText)}
-            aria-hidden
-          >
-            {bookingCardInitials(clientName)}
-          </span>
-          <span className={cn('min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-xs', tone.nameText)}>
-            {clientName}
-          </span>
-        </div>
+      {titleText ? (
+        <p className={cn('mt-0.5 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs', tone.nameText)}>
+          {titleText}
+        </p>
       ) : !hasType ? (
         <div className="mt-0.5 flex min-w-0 shrink-0 items-center gap-1.5">
           <UserX className={cn('h-3.5 w-3.5 shrink-0', tone.emptyText)} aria-hidden />
@@ -234,6 +309,10 @@ function monthChipClasses(status: string) {
       return 'bg-red-500 text-white';
     case 'no_show':
       return 'bg-rose-500 text-white';
+    case 'google':
+      return 'bg-orange-500 text-white';
+    case 'outlook':
+      return 'bg-teal-600 text-white';
     default:
       return 'bg-slate-500 text-white';
   }
@@ -277,6 +356,9 @@ export function AppointmentCalendar({
   scheduleRules,
   onRangeChange,
   focusStartUtc,
+  sourceFilters,
+  onSourceFiltersChange,
+  connectedSources: connectedSourcesProp,
 }: Props) {
   const [view, setView] = useState<CalendarView>(() => {
     return 'month';
@@ -285,6 +367,42 @@ export function AppointmentCalendar({
   const [selected, setSelected] = useState<CalendarAppointment | null>(null);
   const [now, setNow] = useState(() => new Date());
   const suppressRangeEmitRef = useRef(false);
+  const [connectedSources, setConnectedSources] = useState({
+    google: connectedSourcesProp?.google ?? false,
+    outlook: connectedSourcesProp?.outlook ?? false,
+  });
+
+  const trackExternalSources = Boolean(sourceFilters);
+
+  useEffect(() => {
+    if (connectedSourcesProp) {
+      setConnectedSources({
+        google: connectedSourcesProp.google,
+        outlook: connectedSourcesProp.outlook,
+      });
+      return;
+    }
+    if (!trackExternalSources) {
+      setConnectedSources({ google: false, outlook: false });
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      apiAuth<{ connected: boolean }>('/integrations/google/status').catch(() => ({ connected: false })),
+      apiAuth<{ connected: boolean }>('/integrations/microsoft/status').catch(() => ({
+        connected: false,
+      })),
+    ]).then(([google, microsoft]) => {
+      if (cancelled) return;
+      setConnectedSources({
+        google: Boolean(google.connected),
+        outlook: Boolean(microsoft.connected),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [connectedSourcesProp, trackExternalSources]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 60_000);
@@ -344,17 +462,47 @@ export function AppointmentCalendar({
     () => startOfCalendarDayInTimezone(calendarDateInTimezone(anchor, timezone), timezone),
     [anchor, timezone],
   );
-  const empty = !loading && appointments.length === 0;
+
+  const filteredAppointments = useMemo(() => {
+    if (!sourceFilters) return appointments;
+    return appointments.filter((a) => {
+      if (a.source === 'google' || a.status === 'google') return sourceFilters.google;
+      if (a.source === 'microsoft' || a.status === 'outlook') return sourceFilters.outlook;
+      return sourceFilters.slotwise;
+    });
+  }, [appointments, sourceFilters]);
+
+  const empty = !loading && filteredAppointments.length === 0;
 
   const visibleAppointmentsCount = useMemo(() => {
     const { start, end } = getVisibleRangeInTimezone(view, anchor, timezone);
-    return appointments.filter((a) => rangeContains(parseISO(a.startUtc), start, end)).length;
-  }, [appointments, view, anchor, timezone]);
+    return filteredAppointments.filter((a) => rangeContains(parseISO(a.startUtc), start, end)).length;
+  }, [filteredAppointments, view, anchor, timezone]);
 
   const timezoneLabel = useMemo(
     () => timezone.replace(/_/g, ' '),
     [timezone],
   );
+
+  const sourceCounts = useMemo(() => {
+    let slotwise = 0;
+    let google = 0;
+    let outlook = 0;
+    for (const a of appointments) {
+      if (a.source === 'google' || a.status === 'google') google += 1;
+      else if (a.source === 'microsoft' || a.status === 'outlook') outlook += 1;
+      else slotwise += 1;
+    }
+    return { slotwise, google, outlook };
+  }, [appointments]);
+
+  function toggleSource(key: CalendarSourceKey) {
+    if (!sourceFilters || !onSourceFiltersChange) return;
+    const next = { ...sourceFilters, [key]: !sourceFilters[key] };
+    // Keep at least one source on
+    if (!next.slotwise && !next.google && !next.outlook) return;
+    onSourceFiltersChange(next);
+  }
 
   return (
     <div className="space-y-4">
@@ -419,10 +567,76 @@ export function AppointmentCalendar({
           </div>
         </div>
 
-        <div className="flex flex-col gap-1 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs font-medium text-text-secondary">
-            {visibleAppointmentsCount} booking{visibleAppointmentsCount === 1 ? '' : 's'} in view
-          </p>
+        <div className="flex flex-col gap-2 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-medium text-text-secondary">
+              {visibleAppointmentsCount} booking{visibleAppointmentsCount === 1 ? '' : 's'} in view
+            </p>
+            {sourceFilters && onSourceFiltersChange ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    {
+                      key: 'slotwise' as const,
+                      label: 'Slotwise',
+                      dot: 'bg-blue-500',
+                      active: 'border-blue-300 bg-blue-50 text-blue-900 dark:bg-blue-950/40 dark:text-blue-100',
+                      count: sourceCounts.slotwise,
+                    },
+                    {
+                      key: 'google' as const,
+                      label: 'Google Calendar',
+                      dot: 'bg-orange-500',
+                      active:
+                        'border-orange-300 bg-orange-50 text-orange-900 dark:bg-orange-950/40 dark:text-orange-100',
+                      count: sourceCounts.google,
+                    },
+                    {
+                      key: 'outlook' as const,
+                      label: 'Microsoft Outlook',
+                      dot: 'bg-teal-600',
+                      active: 'border-teal-300 bg-teal-50 text-teal-900 dark:bg-teal-950/40 dark:text-teal-100',
+                      count: sourceCounts.outlook,
+                    },
+                  ] as const
+                )
+                  .filter((item) => {
+                    if (item.key === 'google') return connectedSources.google;
+                    if (item.key === 'outlook') return connectedSources.outlook;
+                    return true;
+                  })
+                  .map((item) => {
+                  const on = sourceFilters[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => toggleSource(item.key)}
+                      aria-pressed={on}
+                      title={on ? `Hide ${item.label}` : `Show ${item.label}`}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition',
+                        on
+                          ? item.active
+                          : 'border-slate-200 bg-slate-50 text-slate-400 opacity-70 hover:opacity-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-500',
+                      )}
+                    >
+                      {item.key === 'slotwise' ? (
+                        <SlotwiseLogoMark className={cn('h-3.5 w-3.5', !on && 'opacity-40')} />
+                      ) : item.key === 'google' ? (
+                        <SiGooglecalendar className={cn('h-3.5 w-3.5 text-[#4285F4]', !on && 'opacity-40')} />
+                      ) : (
+                        <PiMicrosoftOutlookLogoFill className={cn('h-3.5 w-3.5 text-[#0078D4]', !on && 'opacity-40')} />
+                      )}
+                      <span className={cn('h-2 w-2 shrink-0 rounded-full', item.dot, !on && 'opacity-40')} />
+                      {item.label}
+                      <span className="tabular-nums opacity-70">{item.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
           <p className="text-xs text-text-muted">
             Time zone: {timezoneLabel}
             {view !== 'month' && (
@@ -436,7 +650,22 @@ export function AppointmentCalendar({
       </div>
 
       {loading ? (
-        <Skeleton className="h-[620px] w-full rounded-2xl" />
+        <div
+          className="flex h-[620px] w-full flex-col items-center justify-center gap-4 rounded-2xl border border-slate-200 bg-gradient-to-b from-slate-50 to-white dark:border-slate-800 dark:from-slate-900 dark:to-slate-950"
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+        >
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 ring-1 ring-brand-100 dark:bg-brand-950/40 dark:ring-brand-800">
+            <Loader2 className="h-7 w-7 animate-spin text-brand-600 dark:text-brand-300" aria-hidden />
+          </div>
+          <div className="space-y-1 text-center">
+            <p className="text-sm font-semibold text-text-primary">Loading calendar…</p>
+            <p className="text-xs text-text-secondary">
+              Fetching Slotwise, Google &amp; Outlook events
+            </p>
+          </div>
+        </div>
       ) : empty ? (
         <p className="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center text-sm text-text-secondary dark:border-slate-700 dark:bg-slate-900">
           No appointments for this period.
@@ -445,14 +674,14 @@ export function AppointmentCalendar({
         <MonthBoard
           days={monthDays}
           anchor={anchor}
-          appointments={appointments}
+          appointments={filteredAppointments}
           timezone={timezone}
           onSelect={setSelected}
         />
       ) : (
         <WeekDayBoard
           days={view === 'day' ? [dayViewColumn] : weekDays}
-          appointments={appointments}
+          appointments={filteredAppointments}
           colorMode={colorMode}
           timezone={timezone}
           hourRange={hourRange}
@@ -463,7 +692,12 @@ export function AppointmentCalendar({
         />
       )}
 
-      {colorMode === 'status' && !loading && !empty && <CalendarStatusLegend />}
+      {colorMode === 'status' && !loading && !empty && (
+        <CalendarStatusLegend
+          showGoogle={connectedSources.google}
+          showOutlook={connectedSources.outlook}
+        />
+      )}
 
       <AppointmentDetailDialog
         appt={selected}
@@ -475,7 +709,13 @@ export function AppointmentCalendar({
   );
 }
 
-function CalendarStatusLegend() {
+function CalendarStatusLegend({
+  showGoogle = false,
+  showOutlook = false,
+}: {
+  showGoogle?: boolean;
+  showOutlook?: boolean;
+}) {
   const items = [
     { key: 'confirmed', label: 'Confirmed' },
     { key: 'pending', label: 'Pending' },
@@ -483,7 +723,9 @@ function CalendarStatusLegend() {
     { key: 'completed', label: 'Completed' },
     { key: 'cancelled', label: 'Cancelled' },
     { key: 'no_show', label: 'No show' },
-  ] as const;
+    ...(showGoogle ? [{ key: 'google' as const, label: 'Google Calendar' }] : []),
+    ...(showOutlook ? [{ key: 'outlook' as const, label: 'Microsoft Outlook' }] : []),
+  ];
 
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -727,6 +969,9 @@ function MonthBoard({
                     title={`${a.customer.name} - ${a.service.name}`}
                   >
                     <div className="flex items-center gap-1">
+                      <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/95 p-[2px]">
+                        <SourceMark appt={a} className="h-2.5 w-2.5" />
+                      </span>
                       <span className="inline-flex rounded-md bg-white/18 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
                         {safeFormatInTz(a.startUtc, timezone, 'h:mm')}
                       </span>
@@ -763,7 +1008,7 @@ function DayOverflowPopover({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-text-secondary transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+          className="w-full rounded-lg border border-brand-400 bg-brand-600 px-2.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-brand-700 hover:shadow-md dark:border-brand-500 dark:bg-brand-600 dark:hover:bg-brand-500"
         >
           +{appointments.length - MONTH_CELL_MAX_VISIBLE} more
         </button>
@@ -781,7 +1026,10 @@ function DayOverflowPopover({
                 onClick={() => onSelect(a)}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-text-primary">{a.customer.name}</span>
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium text-text-primary">
+                    <SourceMark appt={a} className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{a.customer.name}</span>
+                  </span>
                   <span className="text-text-muted">
                     {safeFormatInTz(a.startUtc, timezone, 'h:mm a')}
                   </span>
@@ -844,7 +1092,10 @@ function LaneOverflowPopover({
                 onClick={() => onSelect(a)}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-text-primary">{a.customer.name}</span>
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium text-text-primary">
+                    <SourceMark appt={a} className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{a.customer.name}</span>
+                  </span>
                   <span className="text-text-muted">
                     {safeFormatInTz(a.startUtc, timezone, 'h:mm a')}
                   </span>
@@ -870,6 +1121,8 @@ function AppointmentDetailDialog({
   detailPathPrefix: string;
   timezone: string;
 }) {
+  const isExternal =
+    Boolean(appt?.readOnly) || appt?.source === 'google' || appt?.source === 'microsoft';
   const customerName = appt?.customer?.name || 'Unknown customer';
   const serviceName = appt?.service?.name || '-';
   const customerEmail = appt?.customer?.email || '-';
@@ -877,15 +1130,74 @@ function AppointmentDetailDialog({
   const providerName = appt?.provider?.name || '-';
   const locationName = appt?.location?.name || '-';
   const status = typeof appt?.status === 'string' ? appt.status : 'unknown';
+  const sourceLabel =
+    appt?.source === 'microsoft' || status === 'outlook' ? 'Microsoft Outlook' : 'Google Calendar';
+  const shortSource =
+    appt?.source === 'microsoft' || status === 'outlook' ? 'Outlook' : 'Google';
+
+  const whenLine = appt
+    ? (() => {
+        const day = safeFormatInTz(appt.startUtc, timezone, 'EEE, MMM d, yyyy');
+        const startTime = safeFormatInTz(appt.startUtc, timezone, 'h:mm a');
+        const endTime = safeFormatInTz(appt.endUtc, timezone, 'h:mm a');
+        const startMs = new Date(appt.startUtc).getTime();
+        const endMs = new Date(appt.endUtc).getTime();
+        const sameInstant = Number.isFinite(startMs) && Number.isFinite(endMs) && startMs === endMs;
+        if (sameInstant) return day;
+        return `${day} · ${startTime} – ${endTime}`;
+      })()
+    : '';
 
   return (
     <Dialog open={!!appt} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-xl gap-0 overflow-hidden border border-slate-200 p-0 dark:border-slate-800">
-        {appt && (
+      <DialogContent
+        className={cn(
+          'gap-0 overflow-hidden border border-slate-200 p-0 dark:border-slate-800',
+          isExternal ? 'max-w-md' : 'max-w-xl',
+        )}
+      >
+        {appt && isExternal ? (
+          <>
+            <div className="border-b border-slate-200 bg-slate-50/60 px-6 py-5 pr-12 dark:border-slate-800 dark:bg-slate-900/70">
+              <DialogHeader className="space-y-2 text-left">
+                <DialogTitle className="flex items-start gap-3 text-2xl leading-tight">
+                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white p-1.5 shadow-sm">
+                    <SourceMark appt={appt} className="h-5 w-5" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block break-words">{customerName}</span>
+                    <span className="mt-1 block text-sm font-normal text-text-secondary">{sourceLabel}</span>
+                  </span>
+                </DialogTitle>
+              </DialogHeader>
+            </div>
+
+            <div className="space-y-3 px-6 py-5">
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 dark:border-slate-700 dark:bg-slate-900">
+                <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">When</p>
+                <p className="mt-1 text-sm font-medium text-text-primary">{whenLine}</p>
+              </div>
+              <p className="text-sm leading-relaxed text-text-secondary">
+                This busy block comes from your connected calendar. It is shown for awareness and is not a
+                Slotwise booking.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/60 px-6 py-4 dark:border-slate-800 dark:bg-slate-900/70">
+              <StatusBadge status={status} />
+              <p className="text-sm text-text-secondary">Read-only · {shortSource}</p>
+            </div>
+          </>
+        ) : appt ? (
           <>
             <div className="border-b border-slate-200 bg-slate-50/60 px-6 py-5 pr-12 dark:border-slate-800 dark:bg-slate-900/70">
               <DialogHeader className="space-y-1 text-left">
-                <DialogTitle className="text-3xl leading-none">{customerName}</DialogTitle>
+                <DialogTitle className="flex items-center gap-2 text-3xl leading-none">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white p-1.5 shadow-sm">
+                    <SourceMark appt={appt} className="h-5 w-5" />
+                  </span>
+                  {customerName}
+                </DialogTitle>
                 <p className="text-sm text-text-secondary">{serviceName}</p>
               </DialogHeader>
             </div>
@@ -933,7 +1245,7 @@ function AppointmentDetailDialog({
               </Link>
             </div>
           </>
-        )}
+        ) : null}
       </DialogContent>
     </Dialog>
   );

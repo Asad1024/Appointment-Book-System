@@ -34,6 +34,41 @@ type AuthUser = {
   providerId?: string | null;
 };
 
+type OrgRequest = { user: { id: string; orgId: string } };
+
+/**
+ * Fields a client may set on a service or provider. Anything else in the body
+ * (organizationId, locationId, slug, archivedAt, ...) is dropped, so a request
+ * cannot move a record to another organization or bypass archiving.
+ */
+const SERVICE_WRITABLE_FIELDS = [
+  'name',
+  'description',
+  'durationMinutes',
+  'bufferBeforeMinutes',
+  'bufferAfterMinutes',
+  'priceCents',
+  'depositCents',
+  'depositRequired',
+  'noShowFeeCents',
+  'requiresApproval',
+  'isDefault',
+  'isActive',
+] as const;
+const PROVIDER_WRITABLE_FIELDS = ['name', 'email', 'phone', 'bio', 'isActive'] as const;
+
+function pickFields<K extends string>(
+  body: Record<string, unknown> | null | undefined,
+  keys: readonly K[],
+): Partial<Record<K, unknown>> {
+  const out: Partial<Record<K, unknown>> = {};
+  if (!body || typeof body !== 'object') return out;
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(body, key)) out[key] = body[key];
+  }
+  return out;
+}
+
 @ApiTags('catalog')
 @Controller('catalog')
 export class CatalogController {
@@ -132,7 +167,8 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...MANAGER_ROLES)
   @Get('services/:id')
-  getService(@Param('id') id: string) {
+  async getService(@Req() req: OrgRequest, @Param('id') id: string) {
+    await this.catalog.assertServiceInOrg(id, req.user.orgId);
     return this.catalog.getService(id);
   }
 
@@ -140,15 +176,24 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...MANAGER_ROLES)
   @Patch('services/:id')
-  updateService(@Param('id') id: string, @Body() body: Record<string, unknown>) {
-    return this.catalog.updateService(id, body as Parameters<CatalogService['updateService']>[1]);
+  async updateService(
+    @Req() req: OrgRequest,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    await this.catalog.assertServiceInOrg(id, req.user.orgId);
+    return this.catalog.updateService(
+      id,
+      pickFields(body, SERVICE_WRITABLE_FIELDS) as Parameters<CatalogService['updateService']>[1],
+    );
   }
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...MANAGER_ROLES)
   @Delete('services/:id')
-  deleteService(@Param('id') id: string) {
+  async deleteService(@Req() req: OrgRequest, @Param('id') id: string) {
+    await this.catalog.assertServiceInOrg(id, req.user.orgId);
     return this.catalog.archiveService(id);
   }
 
@@ -156,7 +201,8 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...MANAGER_ROLES)
   @Post('services/:id/restore')
-  restoreService(@Param('id') id: string) {
+  async restoreService(@Req() req: OrgRequest, @Param('id') id: string) {
+    await this.catalog.assertServiceInOrg(id, req.user.orgId);
     return this.catalog.restoreService(id);
   }
 
@@ -164,8 +210,12 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN, UserRole.LOCATION_MANAGER)
   @Post('services')
-  createService(@Body() body: Record<string, unknown>) {
-    return this.catalog.createService(body as Parameters<CatalogService['createService']>[0]);
+  createService(@Req() req: OrgRequest, @Body() body: Record<string, unknown>) {
+    // Organization comes from the session; the location is checked against it.
+    return this.catalog.createService({
+      ...pickFields(body, [...SERVICE_WRITABLE_FIELDS, 'locationId', 'productKey'] as const),
+      organizationId: req.user.orgId,
+    } as Parameters<CatalogService['createService']>[0]);
   }
 
   @ApiBearerAuth()
@@ -188,7 +238,8 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...MANAGER_ROLES)
   @Get('providers/:id')
-  getProvider(@Param('id') id: string) {
+  async getProvider(@Req() req: OrgRequest, @Param('id') id: string) {
+    await this.catalog.assertProviderInOrg(id, req.user.orgId);
     return this.catalog.getProvider(id);
   }
 
@@ -196,15 +247,24 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...MANAGER_ROLES)
   @Patch('providers/:id')
-  updateProvider(@Param('id') id: string, @Body() body: Record<string, unknown>) {
-    return this.catalog.updateProvider(id, body as Parameters<CatalogService['updateProvider']>[1]);
+  async updateProvider(
+    @Req() req: OrgRequest,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    await this.catalog.assertProviderInOrg(id, req.user.orgId);
+    return this.catalog.updateProvider(
+      id,
+      pickFields(body, PROVIDER_WRITABLE_FIELDS) as Parameters<CatalogService['updateProvider']>[1],
+    );
   }
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...MANAGER_ROLES)
   @Delete('providers/:id')
-  deleteProvider(@Param('id') id: string) {
+  async deleteProvider(@Req() req: OrgRequest, @Param('id') id: string) {
+    await this.catalog.assertProviderInOrg(id, req.user.orgId);
     return this.catalog.archiveProvider(id);
   }
 
@@ -212,7 +272,8 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...MANAGER_ROLES)
   @Delete('providers/:id/permanent')
-  deleteProviderPermanently(@Param('id') id: string) {
+  async deleteProviderPermanently(@Req() req: OrgRequest, @Param('id') id: string) {
+    await this.catalog.assertProviderInOrg(id, req.user.orgId);
     return this.catalog.hardDeleteProvider(id);
   }
 
@@ -220,7 +281,8 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...MANAGER_ROLES)
   @Post('providers/:id/restore')
-  restoreProvider(@Param('id') id: string) {
+  async restoreProvider(@Req() req: OrgRequest, @Param('id') id: string) {
+    await this.catalog.assertProviderInOrg(id, req.user.orgId);
     return this.catalog.restoreProvider(id);
   }
 
@@ -241,11 +303,15 @@ export class CatalogController {
   @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN, UserRole.LOCATION_MANAGER)
   @Post('providers')
   createProvider(
-    @Req() req: { user: { id: string } },
+    @Req() req: OrgRequest,
     @Body() body: Record<string, unknown>,
   ) {
+    // Organization comes from the session; the location is checked against it.
     return this.catalog.createProvider(
-      body as Parameters<CatalogService['createProvider']>[0],
+      {
+        ...pickFields(body, [...PROVIDER_WRITABLE_FIELDS, 'locationId'] as const),
+        organizationId: req.user.orgId,
+      } as Parameters<CatalogService['createProvider']>[0],
       { invitedById: req.user.id },
     );
   }
@@ -345,7 +411,12 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN, UserRole.LOCATION_MANAGER)
   @Post('service-providers')
-  linkServiceProvider(@Body() body: { serviceId: string; providerId: string }) {
+  async linkServiceProvider(
+    @Req() req: OrgRequest,
+    @Body() body: { serviceId: string; providerId: string },
+  ) {
+    await this.catalog.assertServiceInOrg(body.serviceId, req.user.orgId);
+    await this.catalog.assertProviderInOrg(body.providerId, req.user.orgId);
     return this.catalog.linkServiceProvider(body.serviceId, body.providerId);
   }
 
@@ -353,7 +424,9 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN, UserRole.LOCATION_MANAGER)
   @Delete('service-providers')
-  unlinkServiceProvider(@Body() body: UnlinkServiceProviderDto) {
+  async unlinkServiceProvider(@Req() req: OrgRequest, @Body() body: UnlinkServiceProviderDto) {
+    await this.catalog.assertServiceInOrg(body.serviceId, req.user.orgId);
+    await this.catalog.assertProviderInOrg(body.providerId, req.user.orgId);
     return this.catalog.unlinkServiceProvider(body.serviceId, body.providerId);
   }
 
@@ -361,10 +434,13 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN, UserRole.LOCATION_MANAGER)
   @Put('services/:serviceId/providers')
-  syncServiceProviders(
+  async syncServiceProviders(
+    @Req() req: OrgRequest,
     @Param('serviceId') serviceId: string,
     @Body() body: SyncServiceProvidersDto,
   ) {
+    // The provider list is validated against this service's location.
+    await this.catalog.assertServiceInOrg(serviceId, req.user.orgId);
     return this.catalog.syncServiceProviders(serviceId, body.providerIds ?? []);
   }
 
@@ -372,7 +448,8 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...MANAGER_ROLES)
   @Get('providers/:providerId/services')
-  listProviderServices(@Param('providerId') providerId: string) {
+  async listProviderServices(@Req() req: OrgRequest, @Param('providerId') providerId: string) {
+    await this.catalog.assertProviderInOrg(providerId, req.user.orgId);
     return this.catalog.listProviderServices(providerId);
   }
 
@@ -380,10 +457,13 @@ export class CatalogController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN, UserRole.LOCATION_MANAGER)
   @Put('providers/:providerId/services')
-  syncProviderServices(
+  async syncProviderServices(
+    @Req() req: OrgRequest,
     @Param('providerId') providerId: string,
     @Body() body: SyncProviderServicesDto,
   ) {
+    // The service list is validated against this provider's location.
+    await this.catalog.assertProviderInOrg(providerId, req.user.orgId);
     return this.catalog.syncProviderServices(providerId, body.serviceIds ?? []);
   }
 

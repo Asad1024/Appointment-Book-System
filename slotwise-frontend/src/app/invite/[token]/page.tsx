@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
-import { api, ensureCsrf } from '@/lib/api';
+import { api, ensureCsrf, syncWebSession } from '@/lib/api';
+import { resolvePostLoginPath } from '@/lib/auth-redirect';
 import {
   inviteAcceptSchema,
   type InviteAcceptForm,
@@ -21,6 +22,11 @@ import { Badge } from '@/components/ui/Badge';
 import { PasswordField } from '@/components/shared/PasswordField';
 import { PasswordStrength } from '@/components/shared/PasswordStrength';
 import { Skeleton } from '@/components/ui/skeleton';
+import {
+  getCountryFromPhoneValue,
+  normalizePhoneValue,
+  toPhoneInputCountry,
+} from '@/lib/phone';
 
 type InvitePreview = {
   email: string;
@@ -54,12 +60,18 @@ export default function AcceptInvitePage() {
   const {
     register,
     handleSubmit,
-    setValue,
+    reset,
     watch,
     control,
     formState: { errors, isSubmitting },
   } = useForm<InviteAcceptFormInput, unknown, InviteAcceptForm>({
     resolver: zodResolver(inviteAcceptSchema),
+    defaultValues: {
+      name: '',
+      password: '',
+      confirmPassword: '',
+      phone: undefined,
+    },
   });
 
   const password = watch('password') ?? '';
@@ -77,33 +89,50 @@ export default function AcceptInvitePage() {
     }
   }, [googleError, googleMessage]);
 
-  useEffect(() => {
-    if (!preview?.suggestedName) return;
-    setValue('name', preview.suggestedName, { shouldValidate: true });
-  }, [preview?.suggestedName, setValue]);
+  const adminPrefilledPhone = useMemo(() => {
+    const raw = preview?.suggestedPhone?.trim();
+    return raw ? normalizePhoneValue(raw) : '';
+  }, [preview?.suggestedPhone]);
+
+  const phoneDefaultCountry = useMemo(() => {
+    if (!adminPrefilledPhone) return undefined;
+    return toPhoneInputCountry(getCountryFromPhoneValue(adminPrefilledPhone));
+  }, [adminPrefilledPhone]);
 
   useEffect(() => {
-    if (!preview?.suggestedPhone) return;
-    setValue('phone', preview.suggestedPhone, { shouldValidate: true });
-  }, [preview?.suggestedPhone, setValue]);
+    if (!preview) return;
+    const prefillName = preview.suggestedName?.trim() ?? '';
+    reset({
+      name: prefillName,
+      password: '',
+      confirmPassword: '',
+      phone: adminPrefilledPhone || undefined,
+    });
+  }, [preview, adminPrefilledPhone, reset]);
 
   async function onSubmit(values: InviteAcceptForm) {
     if (!token || !preview) return;
     try {
       await ensureCsrf();
-      await api(`/team/invites/token/${token}/accept`, {
-        method: 'POST',
-        body: JSON.stringify({
-          name: values.name,
-          password: values.password,
-          confirmPassword: values.confirmPassword,
-          ...(preview.role === 'provider' && values.phone?.trim()
-            ? { phone: values.phone.trim() }
-            : {}),
-        }),
-      });
+      const data = await api<{ user?: { id: string; role: string }; webGateTicket?: string }>(
+        `/team/invites/token/${token}/accept`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            name: values.name,
+            password: values.password,
+            confirmPassword: values.confirmPassword,
+            ...(preview.role === 'provider' && values.phone?.trim()
+              ? { phone: values.phone.trim() }
+              : {}),
+          }),
+        },
+      );
+      const role = data.user?.role ?? preview.role;
+      await syncWebSession({ id: data.user?.id, role, webGateTicket: data.webGateTicket });
       toast.success('Welcome to the team!');
-      router.push('/admin/dashboard');
+      router.push(resolvePostLoginPath(role, null));
+      router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not accept invite');
     }
@@ -152,6 +181,7 @@ export default function AcceptInvitePage() {
                 <PhoneInput
                   id="invite-phone"
                   value={field.value}
+                  defaultCountry={phoneDefaultCountry}
                   onChange={field.onChange}
                   onBlur={field.onBlur}
                   invalid={!!errors.phone}
@@ -159,7 +189,9 @@ export default function AcceptInvitePage() {
               )}
             />
             <p className="mt-1 text-xs text-text-secondary">
-              Used for booking alerts and appointment reminders on WhatsApp.
+              {adminPrefilledPhone
+                ? 'Pre-filled by your admin — update if needed. Used for WhatsApp booking alerts.'
+                : 'Used for booking alerts and appointment reminders on WhatsApp.'}
             </p>
             {errors.phone && <p className="mt-1 text-xs text-red-600">{errors.phone.message}</p>}
           </div>

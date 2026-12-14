@@ -20,6 +20,7 @@ import { RegisterDto } from './dto/register.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { WebGateVerifyDto } from './dto/web-gate-verify.dto';
 import { Public } from './public.decorator';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { RolesGuard } from './roles.guard';
@@ -175,6 +176,17 @@ export class AuthController {
   @Throttle({ default: { limit: 3, ttl: 60000 } })
   resendVerification(@Body() dto: ForgotPasswordDto) {
     return this.auth.resendVerificationEmail(dto.email);
+  }
+
+  /**
+   * Server-to-server: the web app's /api/session route trades the short-lived
+   * ticket from login or /auth/me for its own page-access cookie.
+   */
+  @Public()
+  @Post('web-gate/verify')
+  @Throttle({ short: { limit: 10, ttl: 1000 }, medium: { limit: 60, ttl: 60000 } })
+  verifyWebGate(@Body() dto: WebGateVerifyDto) {
+    return this.auth.exchangeWebGateTicket(dto.ticket);
   }
 
   @ApiBearerAuth()

@@ -1,6 +1,17 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.reminderEventLabel = exports.buildReminderScheduleForAppointment = exports.reminderLogType = exports.parseRemindersSentJson = exports.pickReminderSelectionForAppointment = exports.getApplicableReminderOffsets = exports.filterReminderOffsetsToAllowed = exports.stringifyReminderOffsets = exports.normalizeReminderOffsets = exports.parseReminderOffsetsJson = exports.formatReminderOffsetLabel = exports.REMINDER_CRON_WINDOW_MINUTES = exports.REMINDER_MIN_LEAD_MINUTES = exports.DEFAULT_REMINDER_OFFSETS_MINUTES = exports.ALLOWED_REMINDER_OFFSETS_MINUTES = exports.REMINDER_OFFSET_PRESETS = void 0;
+exports.REMINDER_CRON_WINDOW_MINUTES = exports.REMINDER_MIN_LEAD_MINUTES = exports.DEFAULT_REMINDER_OFFSETS_MINUTES = exports.ALLOWED_REMINDER_OFFSETS_MINUTES = exports.REMINDER_OFFSET_PRESETS = void 0;
+exports.formatReminderOffsetLabel = formatReminderOffsetLabel;
+exports.parseReminderOffsetsJson = parseReminderOffsetsJson;
+exports.normalizeReminderOffsets = normalizeReminderOffsets;
+exports.stringifyReminderOffsets = stringifyReminderOffsets;
+exports.filterReminderOffsetsToAllowed = filterReminderOffsetsToAllowed;
+exports.getApplicableReminderOffsets = getApplicableReminderOffsets;
+exports.pickReminderSelectionForAppointment = pickReminderSelectionForAppointment;
+exports.parseRemindersSentJson = parseRemindersSentJson;
+exports.reminderLogType = reminderLogType;
+exports.buildReminderScheduleForAppointment = buildReminderScheduleForAppointment;
+exports.reminderEventLabel = reminderEventLabel;
 /** Preset reminder offsets (minutes before appointment start). */
 exports.REMINDER_OFFSET_PRESETS = [
     { minutes: 2880, label: '48 hours before' },
@@ -29,7 +40,6 @@ function formatReminderOffsetLabel(minutes) {
     }
     return `${minutes} minutes before`;
 }
-exports.formatReminderOffsetLabel = formatReminderOffsetLabel;
 function parseReminderOffsetsJson(raw, fallback = exports.DEFAULT_REMINDER_OFFSETS_MINUTES) {
     if (raw == null || raw === '')
         return [...fallback];
@@ -41,7 +51,6 @@ function parseReminderOffsetsJson(raw, fallback = exports.DEFAULT_REMINDER_OFFSE
         return [...fallback];
     }
 }
-exports.parseReminderOffsetsJson = parseReminderOffsetsJson;
 function normalizeReminderOffsets(value, fallback = exports.DEFAULT_REMINDER_OFFSETS_MINUTES) {
     if (!Array.isArray(value))
         return [...fallback];
@@ -53,17 +62,14 @@ function normalizeReminderOffsets(value, fallback = exports.DEFAULT_REMINDER_OFF
     const unique = [...new Set(nums)].sort((a, b) => b - a);
     return unique.length > 0 ? unique : [...fallback];
 }
-exports.normalizeReminderOffsets = normalizeReminderOffsets;
 function stringifyReminderOffsets(offsets) {
     return JSON.stringify(normalizeReminderOffsets(offsets));
 }
-exports.stringifyReminderOffsets = stringifyReminderOffsets;
 /** Customer choices must be a subset of location-enabled offsets. */
 function filterReminderOffsetsToAllowed(chosen, allowed) {
     const allowedSet = new Set(allowed);
     return normalizeReminderOffsets(chosen.filter((m) => allowedSet.has(m)), []);
 }
-exports.filterReminderOffsetsToAllowed = filterReminderOffsetsToAllowed;
 /**
  * Offsets that can still be scheduled before appointment start (e.g. hide 24h for same-day bookings).
  */
@@ -80,7 +86,6 @@ function getApplicableReminderOffsets(locationEnabled, appointmentStartUtc, now 
         return fireAtMs >= nowMs + minLeadMs;
     }), []);
 }
-exports.getApplicableReminderOffsets = getApplicableReminderOffsets;
 /** Prune selection to applicable offsets; fill sensible defaults when empty. */
 function pickReminderSelectionForAppointment(applicable, preferred) {
     if (applicable.length === 0)
@@ -98,7 +103,6 @@ function pickReminderSelectionForAppointment(applicable, preferred) {
         ? applicable.filter((m) => m <= 120)
         : applicable.slice(0, 3);
 }
-exports.pickReminderSelectionForAppointment = pickReminderSelectionForAppointment;
 function parseRemindersSentJson(raw) {
     if (raw == null || raw === '')
         return [];
@@ -112,11 +116,9 @@ function parseRemindersSentJson(raw) {
         return [];
     }
 }
-exports.parseRemindersSentJson = parseRemindersSentJson;
 function reminderLogType(minutesBefore) {
     return `reminder_${minutesBefore}`;
 }
-exports.reminderLogType = reminderLogType;
 /** Build customer-facing reminder timeline for manage page / emails. */
 function buildReminderScheduleForAppointment(params) {
     const startMs = new Date(params.startUtc).getTime();
@@ -143,7 +145,6 @@ function buildReminderScheduleForAppointment(params) {
         };
     });
 }
-exports.buildReminderScheduleForAppointment = buildReminderScheduleForAppointment;
 function reminderEventLabel(type) {
     const match = /^reminder_(\d+)$/.exec(type);
     if (match) {
@@ -155,4 +156,3 @@ function reminderEventLabel(type) {
         return 'Reminder (1 hour before)';
     return type.replace(/_/g, ' ');
 }
-exports.reminderEventLabel = reminderEventLabel;

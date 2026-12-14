@@ -125,6 +125,7 @@ export class WaitlistService {
     await this.sendJoinConfirmation(
       entry,
       {
+        id: service.location.organization.id,
         name: service.location.organization.name,
         slug: service.location.organization.slug,
       },
@@ -397,6 +398,7 @@ export class WaitlistService {
         entry.customerEmail,
         subject,
         emailLayout(renderTemplateString(body.replace(/\*\*/g, ''), tokens).replace(/\n/g, '<br />')),
+        { organizationId: entry.service.organizationId },
       );
       await this.prisma.waitlist.update({
         where: { id: entry.id },
@@ -414,7 +416,13 @@ export class WaitlistService {
       entry.customerEmail,
       entry.service.organizationId,
     );
-    await this.sendSlotAvailableWhatsApp(entry, bookUrl, preferredTimeLabel, customerPhone);
+    await this.sendSlotAvailableWhatsApp(
+      entry,
+      bookUrl,
+      preferredTimeLabel,
+      customerPhone,
+      entry.service.organizationId,
+    );
     return 1;
   }
 
@@ -443,7 +451,7 @@ export class WaitlistService {
       provider: { name: string } | null;
       location: { name: string; timezone: string } | null;
     },
-    org: { name: string; slug: string },
+    org: { id: string; name: string; slug: string },
     customerPhone?: string,
   ) {
     const tz = entry.location?.timezone ?? 'UTC';
@@ -469,6 +477,7 @@ export class WaitlistService {
         entry.customerEmail,
         JOIN_SUBJECT,
         emailLayout(body.replace(/\n/g, '<br />')),
+        { organizationId: org.id },
       );
     } catch (e) {
       this.logger.warn(`Waitlist join confirmation email failed for ${entry.customerEmail}`, e);
@@ -486,6 +495,7 @@ export class WaitlistService {
             preferredTimeLabel,
             providerName,
           }),
+          org.id,
         );
       } catch (e) {
         this.logger.warn(`Waitlist join confirmation WhatsApp failed for ${phone}`, e);
@@ -501,7 +511,8 @@ export class WaitlistService {
     },
     bookUrl: string,
     preferredTimeLabel: string,
-    customerPhone?: string,
+    customerPhone: string | undefined,
+    organizationId: string,
   ) {
     const phone = customerPhone?.trim();
     if (!phone || !isValidPhoneInput(phone)) return;
@@ -516,6 +527,7 @@ export class WaitlistService {
           preferredTimeLabel,
           bookUrl,
         }),
+        organizationId,
       );
     } catch (e) {
       this.logger.warn(`Waitlist slot-available WhatsApp failed for ${phone}`, e);

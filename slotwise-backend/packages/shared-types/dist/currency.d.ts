@@ -78,3 +78,4 @@ export declare function getBookingCurrencyMeta(code?: string | null): {
 };
 export declare function formatMoneyFromCents(cents: number, currencyCode?: string | null): string;
 export declare function bookingCurrencyLabel(code?: string | null): string;
+//# sourceMappingURL=currency.d.ts.map

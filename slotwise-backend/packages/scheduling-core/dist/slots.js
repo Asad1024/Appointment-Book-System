@@ -1,6 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.intervalsOverlap = exports.canReschedule = exports.generateSlotGrid = exports.generateAvailableSlots = void 0;
+exports.generateAvailableSlots = generateAvailableSlots;
+exports.generateSlotGrid = generateSlotGrid;
+exports.canReschedule = canReschedule;
+exports.intervalsOverlap = intervalsOverlap;
 const luxon_1 = require("luxon");
 function parseTimeOnDate(date, time) {
     const [h, m] = time.split(':').map(Number);
@@ -96,7 +99,6 @@ function generateAvailableSlots(input) {
     }
     return slots;
 }
-exports.generateAvailableSlots = generateAvailableSlots;
 /**
  * Booking-page slot list:
  * - available: only times that fit the service without overlapping existing appointments
@@ -123,7 +125,6 @@ function generateSlotGrid(input) {
     }
     return Array.from(byStart.values()).sort((a, b) => a.startUtc.localeCompare(b.startUtc));
 }
-exports.generateSlotGrid = generateSlotGrid;
 /**
  * Whether a customer can still cancel or reschedule.
  * Full location cutoff (e.g. 24h) applies when the booking was made far enough ahead.
@@ -148,8 +149,6 @@ function canReschedule(appointmentStartUtc, cutoffHours, minLeadHours = 1, booke
         return true;
     return now < start.minus({ hours: cutoffHours });
 }
-exports.canReschedule = canReschedule;
 function intervalsOverlap(aStart, aEnd, bStart, bEnd) {
     return luxon_1.Interval.fromDateTimes(luxon_1.DateTime.fromJSDate(aStart), luxon_1.DateTime.fromJSDate(aEnd)).overlaps(luxon_1.Interval.fromDateTimes(luxon_1.DateTime.fromJSDate(bStart), luxon_1.DateTime.fromJSDate(bEnd)));
 }
-exports.intervalsOverlap = intervalsOverlap;

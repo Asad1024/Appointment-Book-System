@@ -51,3 +51,4 @@ export declare function buildReminderScheduleForAppointment(params: {
     now?: Date;
 }): ReminderScheduleItem[];
 export declare function reminderEventLabel(type: string): string;
+//# sourceMappingURL=reminders.d.ts.map

@@ -25,6 +25,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../notifications/email.service';
 import { emailVerificationEmail, passwordResetEmail } from '../notifications/templates';
 import { AuthCookiesService } from './auth-cookies.service';
+import { signWebGateTicket, verifyWebGateTicket } from './web-gate-ticket';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
@@ -154,7 +155,10 @@ export class AuthService {
   }
 
   private sanitizeRelativePath(path: string | null | undefined): string | null {
+    // Browsers and the URL parser treat "\" like "/", so "/\evil.com" would
+    // leave the site. Reject backslashes and control characters outright.
     if (!path || !path.startsWith('/') || path.startsWith('//')) return null;
+    if (/[\\\u0000-\u001f\u007f]/.test(path)) return null;
     return path;
   }
 
@@ -238,6 +242,24 @@ export class AuthService {
       }
     }
     return this.postLoginPath(role);
+  }
+
+  /**
+   * Staff areas are gated by a web-origin cookie (`sw_gate`). API JWT cookies
+   * alone are not enough after OAuth, so bounce through `/auth/complete`.
+   */
+  private buildPostLoginWebRedirect(role: string, next?: string): string {
+    const path = this.resolvePostLoginPath(role, next);
+    const needsGate =
+      path.startsWith('/admin') ||
+      path.startsWith('/provider') ||
+      path.startsWith('/platform');
+    if (!needsGate) {
+      return new URL(path, this.webUrl()).toString();
+    }
+    const url = new URL('/auth/complete', this.webUrl());
+    url.searchParams.set('next', path);
+    return url.toString();
   }
 
   private mapRequestedRole(raw: string | undefined): GoogleAuthRequestedRole | undefined {
@@ -380,7 +402,24 @@ export class AuthService {
       ...user,
       avatarUrl: avatarUrlOverride ?? user.avatarUrl ?? null,
     });
-    return { user: this.userResponse(user, avatarUrlOverride) };
+    return {
+      user: this.userResponse(user, avatarUrlOverride),
+      webGateTicket: signWebGateTicket(this.jwt, user),
+    };
+  }
+
+  /**
+   * Exchanged server-to-server by the web app for its `sw_gate` cookie.
+   * Returns the user's current role only if the account may still sign in.
+   */
+  async exchangeWebGateTicket(ticket: string) {
+    const claims = verifyWebGateTicket(this.jwt, ticket);
+    if (!claims) throw new UnauthorizedException('Invalid or expired ticket');
+    const user = await this.findActiveSessionUser(claims.sub);
+    if (!user || user.role !== claims.role) {
+      throw new UnauthorizedException('Invalid or expired ticket');
+    }
+    return { userId: user.id, role: user.role };
   }
 
   logout(res: Response) {
@@ -459,7 +498,7 @@ export class AuthService {
         return url.toString();
       }
       this.setSession(res, result.user, profile.avatarUrl);
-      return new URL(this.resolvePostLoginPath(result.user.role, state.next), this.webUrl()).toString();
+      return this.buildPostLoginWebRedirect(result.user.role, state.next);
     }
 
     if (state.intent === 'staff') {
@@ -470,20 +509,14 @@ export class AuthService {
         return url.toString();
       }
       this.setSession(res, result.user, profile.avatarUrl);
-      return new URL(
-        this.resolvePostLoginPath(result.user.role, state.next),
-        this.webUrl(),
-      ).toString();
+      return this.buildPostLoginWebRedirect(result.user.role, state.next);
     }
 
     if (state.intent === 'business_signup') {
       const existingUser = await this.loginExistingGoogleUser(profile);
       if (existingUser) {
         this.setSession(res, existingUser, profile.avatarUrl);
-        return new URL(
-          this.resolvePostLoginPath(existingUser.role, state.next),
-          this.webUrl(),
-        ).toString();
+        return this.buildPostLoginWebRedirect(existingUser.role, state.next);
       }
 
       const user = await this.signupBusinessWithGoogle(profile, {
@@ -492,13 +525,13 @@ export class AuthService {
         timezone: state.timezone,
       });
       this.setSession(res, user, profile.avatarUrl);
-      return new URL('/admin/dashboard', this.webUrl()).toString();
+      return this.buildPostLoginWebRedirect(user.role);
     }
 
     if (state.intent === 'invite_accept') {
       const user = await this.acceptInviteWithGoogle(profile, state.inviteToken ?? '');
       this.setSession(res, user, profile.avatarUrl);
-      return new URL(this.resolvePostLoginPath(user.role, state.next), this.webUrl()).toString();
+      return this.buildPostLoginWebRedirect(user.role, state.next);
     }
 
     throw new BadRequestException('Unsupported Google auth intent');
@@ -1173,7 +1206,7 @@ export class AuthService {
         secret: process.env.JWT_REFRESH_SECRET ?? process.env.JWT_SECRET,
       }) as { sub: string; type?: string; avatarUrl?: string };
       if (payload.type !== 'refresh') throw new UnauthorizedException();
-      const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+      const user = await this.findActiveSessionUser(payload.sub);
       if (!user) throw new UnauthorizedException();
       return this.setSession(res, user, payload.avatarUrl);
     } catch {
@@ -1204,6 +1237,7 @@ export class AuthService {
         organizationSlug: user.organization.slug,
         organizationName: user.organization.name,
         isOwner: user.id === owner?.id,
+        webGateTicket: signWebGateTicket(this.jwt, user),
       };
     }
 
@@ -1348,7 +1382,25 @@ export class AuthService {
   }
 
   async validateUser(userId: string) {
-    return this.prisma.user.findUnique({ where: { id: userId } });
+    return this.findActiveSessionUser(userId);
+  }
+
+  /**
+   * The user behind a session, or null when the session must end: the account
+   * was deactivated, or (except for platform admins) its organization was
+   * suspended. Checked on every request and refresh, not only at login.
+   */
+  async findActiveSessionUser(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { organization: { select: { isActive: true } } },
+    });
+    if (!user || user.isActive === false) return null;
+    if (user.role !== UserRole.SUPER_ADMIN && user.organization && !user.organization.isActive) {
+      return null;
+    }
+    const { organization: _organization, ...rest } = user;
+    return rest;
   }
 
   isStaff(role: string) {

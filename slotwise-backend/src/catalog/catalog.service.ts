@@ -361,6 +361,24 @@ export class CatalogService {
     return p;
   }
 
+  /** 404 unless the service belongs to the caller's organization. */
+  async assertServiceInOrg(id: string, orgId: string) {
+    const service = await this.prisma.service.findFirst({
+      where: { id, organizationId: orgId },
+      select: { id: true },
+    });
+    if (!service) throw new NotFoundException('Service not found');
+  }
+
+  /** 404 unless the provider belongs to the caller's organization. */
+  async assertProviderInOrg(id: string, orgId: string) {
+    const provider = await this.prisma.provider.findFirst({
+      where: { id, organizationId: orgId },
+      select: { id: true },
+    });
+    if (!provider) throw new NotFoundException('Provider not found');
+  }
+
   async assertCanAccessLocation(
     user: { role: string; orgId: string; providerId?: string | null },
     locationId: string,
@@ -413,11 +431,27 @@ export class CatalogService {
     bufferBeforeMinutes?: number;
     bufferAfterMinutes?: number;
     priceCents?: number | null;
+    depositCents?: number | null;
+    depositRequired?: boolean;
+    noShowFeeCents?: number | null;
     isDefault?: boolean;
     isActive?: boolean;
   }) {
     if (data.priceCents != null && data.priceCents < 0) {
       throw new BadRequestException('Price must be zero or positive');
+    }
+    if (data.depositCents != null && data.depositCents < 0) {
+      throw new BadRequestException('Deposit must be zero or positive');
+    }
+    if (data.noShowFeeCents != null && data.noShowFeeCents < 0) {
+      throw new BadRequestException('No-show fee must be zero or positive');
+    }
+    if (
+      data.depositCents != null &&
+      data.priceCents != null &&
+      data.depositCents > data.priceCents
+    ) {
+      throw new BadRequestException('Deposit cannot exceed service price');
     }
     const location = await this.prisma.location.findUnique({
       where: { id: data.locationId },
@@ -459,12 +493,27 @@ export class CatalogService {
       isDefault?: boolean;
       isActive?: boolean;
       priceCents?: number | null;
+      depositCents?: number | null;
+      depositRequired?: boolean;
+      noShowFeeCents?: number | null;
     },
   ) {
     if (data.priceCents != null && data.priceCents < 0) {
       throw new BadRequestException('Price must be zero or positive');
     }
+    if (data.depositCents != null && data.depositCents < 0) {
+      throw new BadRequestException('Deposit must be zero or positive');
+    }
+    if (data.noShowFeeCents != null && data.noShowFeeCents < 0) {
+      throw new BadRequestException('No-show fee must be zero or positive');
+    }
     const existing = await this.getService(id);
+    const nextPrice = data.priceCents !== undefined ? data.priceCents : existing.priceCents;
+    const nextDeposit =
+      data.depositCents !== undefined ? data.depositCents : existing.depositCents;
+    if (nextDeposit != null && nextPrice != null && nextDeposit > nextPrice) {
+      throw new BadRequestException('Deposit cannot exceed service price');
+    }
     const { productKey: _ignored, ...rest } = data;
     const payload: typeof rest & { slug?: string; productKey?: string } = { ...rest };
     if ('description' in rest) {

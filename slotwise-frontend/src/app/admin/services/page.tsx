@@ -54,6 +54,9 @@ type Service = {
   name: string;
   durationMinutes: number;
   priceCents?: number | null;
+  depositCents?: number | null;
+  depositRequired?: boolean;
+  noShowFeeCents?: number | null;
   productKey?: string | null;
   isDefault: boolean;
   isActive: boolean;
@@ -88,6 +91,9 @@ const emptyForm = {
   name: '',
   durationMinutes: 30,
   priceDollars: '',
+  depositDollars: '',
+  depositRequired: false,
+  noShowFeeDollars: '',
   bufferBeforeMinutes: 0,
   bufferAfterMinutes: 10,
   description: '',
@@ -95,7 +101,8 @@ const emptyForm = {
   isActive: true,
 };
 
-const SERVICE_PAYMENTS_ENABLED = false;
+/** Admin can always configure pricing; booking checkout still respects NEXT_PUBLIC_BOOKING_PAYMENTS_ENABLED. */
+const SERVICE_PAYMENTS_ENABLED = true;
 const SERVICE_DESCRIPTION_MAX_LENGTH = 180;
 
 export default function AdminServicesPage() {
@@ -255,6 +262,9 @@ export default function AdminServicesPage() {
       name: s.name,
       durationMinutes: s.durationMinutes,
       priceDollars: priceDollarsFromCents(s.priceCents),
+      depositDollars: priceDollarsFromCents(s.depositCents),
+      depositRequired: Boolean(s.depositRequired),
+      noShowFeeDollars: priceDollarsFromCents(s.noShowFeeCents),
       bufferBeforeMinutes: s.bufferBeforeMinutes,
       bufferAfterMinutes: s.bufferAfterMinutes,
       description: s.description ?? '',
@@ -298,13 +308,22 @@ export default function AdminServicesPage() {
     setSaving(true);
     try {
       const priceCents = centsFromPriceDollars(form.priceDollars);
+      const depositCents = centsFromPriceDollars(form.depositDollars);
+      const noShowFeeCents = centsFromPriceDollars(form.noShowFeeDollars);
+      const depositRequired = form.depositRequired && (depositCents ?? 0) > 0;
+      const pricingPayload = {
+        priceCents,
+        depositCents,
+        depositRequired,
+        noShowFeeCents,
+      };
       if (editing) {
         await apiAuth<Service>(`/catalog/services/${editing.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
             name: form.name,
             durationMinutes: form.durationMinutes,
-            priceCents,
+            ...pricingPayload,
             bufferBeforeMinutes: form.bufferBeforeMinutes,
             bufferAfterMinutes: form.bufferAfterMinutes,
             description: form.description,
@@ -329,7 +348,7 @@ export default function AdminServicesPage() {
             locationId: loc.id,
             name: form.name,
             durationMinutes: form.durationMinutes,
-            priceCents,
+            ...pricingPayload,
             bufferBeforeMinutes: form.bufferBeforeMinutes,
             bufferAfterMinutes: form.bufferAfterMinutes,
             description: form.description,
@@ -343,6 +362,9 @@ export default function AdminServicesPage() {
           name: created.name,
           durationMinutes: created.durationMinutes,
           priceDollars: priceDollarsFromCents(created.priceCents),
+          depositDollars: priceDollarsFromCents(created.depositCents),
+          depositRequired: Boolean(created.depositRequired),
+          noShowFeeDollars: priceDollarsFromCents(created.noShowFeeCents),
           bufferBeforeMinutes: created.bufferBeforeMinutes,
           bufferAfterMinutes: created.bufferAfterMinutes,
           description: created.description ?? '',
@@ -840,19 +862,58 @@ export default function AdminServicesPage() {
                 />
               </div>
               {SERVICE_PAYMENTS_ENABLED && (
-                <div>
-                  <Label>Price ({getBookingCurrencyMeta(bookingCurrency).symbol}, optional)</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    step={0.01}
-                    placeholder="e.g. 49.00 - leave empty for free"
-                    value={form.priceDollars}
-                    onChange={(e) => setForm({ ...form, priceDollars: e.target.value })}
-                  />
-                  <p className="mt-1 text-xs text-text-muted">
-                    Paid services redirect customers to Stripe Checkout when they book.
-                  </p>
+                <div className="space-y-4 rounded-xl border border-slate-100 p-4 dark:border-slate-800">
+                  <div>
+                    <Label>Price ({getBookingCurrencyMeta(bookingCurrency).symbol}, optional)</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      placeholder="e.g. 49.00 - leave empty for free"
+                      value={form.priceDollars}
+                      onChange={(e) => setForm({ ...form, priceDollars: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label>Deposit ({getBookingCurrencyMeta(bookingCurrency).symbol})</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      placeholder="e.g. 10.00"
+                      value={form.depositDollars}
+                      onChange={(e) => setForm({ ...form, depositDollars: e.target.value })}
+                    />
+                    <p className="mt-1 text-xs text-text-muted">
+                      Charged at booking when “Collect deposit only” is on. Remainder stays as balance due.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg bg-surface-subtle px-3 py-2">
+                    <div>
+                      <p className="text-sm font-medium text-text-primary">Collect deposit only</p>
+                      <p className="text-xs text-text-secondary">
+                        Customer pays deposit at booking instead of full price
+                      </p>
+                    </div>
+                    <Switch
+                      checked={form.depositRequired}
+                      onCheckedChange={(depositRequired) => setForm({ ...form, depositRequired })}
+                    />
+                  </div>
+                  <div>
+                    <Label>No-show fee ({getBookingCurrencyMeta(bookingCurrency).symbol})</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      placeholder="e.g. 15.00"
+                      value={form.noShowFeeDollars}
+                      onChange={(e) => setForm({ ...form, noShowFeeDollars: e.target.value })}
+                    />
+                    <p className="mt-1 text-xs text-text-muted">
+                      Added when staff marks an appointment as no-show (plus any unpaid balance).
+                    </p>
+                  </div>
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">

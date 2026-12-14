@@ -18,6 +18,7 @@ import {
 import {
   AppointmentCalendar,
   type CalendarAppointment,
+  type CalendarSourceFilters,
 } from '@/components/calendar/AppointmentCalendar';
 import { toast } from 'sonner';
 import { apiAuth } from '@/lib/api';
@@ -112,6 +113,11 @@ export default function ProviderDashboardPage() {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [sourceFilters, setSourceFilters] = useState<CalendarSourceFilters>({
+    slotwise: true,
+    google: true,
+    outlook: true,
+  });
   const [search, setSearch] = useState('');
   const [nextUpcoming, setNextUpcoming] = useState<Appointment | null>(null);
   const [nextUpcomingLoading, setNextUpcomingLoading] = useState(false);
@@ -157,17 +163,62 @@ export default function ProviderDashboardPage() {
         dateTo: to,
         limit: '500',
       });
-      if (statusFilter !== 'all') params.set('status', statusFilter);
-      const res = await apiAuth<ListResponse>(`/appointments/admin?${params}`);
+      if (statusFilter !== 'all') {
+        params.set('status', statusFilter);
+      }
+
+      const slotwisePromise = apiAuth<ListResponse>(`/appointments/admin?${params}`);
+      const externalPromise =
+        dashboardView === 'calendar'
+          ? apiAuth<{
+              data: Array<{
+                id: string;
+                source: 'google' | 'microsoft';
+                startUtc: string;
+                endUtc: string;
+                title: string;
+                readOnly: true;
+              }>;
+            }>(`/integrations/calendar/external-events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`).catch(
+              () => ({ data: [] }),
+            )
+          : Promise.resolve({
+              data: [] as Array<{
+                id: string;
+                source: 'google' | 'microsoft';
+                startUtc: string;
+                endUtc: string;
+                title: string;
+                readOnly: true;
+              }>,
+            });
+
+      const [res, external] = await Promise.all([slotwisePromise, externalPromise]);
       if (seq !== loadSeqRef.current) return;
-      setAppointments(res.data ?? []);
+
+      const mappedExternal: Appointment[] = (external.data ?? []).map((e) => ({
+        id: e.id,
+        startUtc: e.startUtc,
+        endUtc: e.endUtc,
+        status: e.source === 'microsoft' ? 'outlook' : 'google',
+        customer: { name: e.title, email: '' },
+        service: { name: e.source === 'microsoft' ? 'Microsoft Outlook' : 'Google Calendar' },
+        provider: {
+          id: providerId ?? 'external',
+          name: e.source === 'microsoft' ? 'Microsoft Outlook' : 'Google Calendar',
+        },
+        readOnly: true,
+        source: e.source,
+      }));
+
+      setAppointments([...(res.data ?? []), ...mappedExternal]);
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
       toast.error(e instanceof Error ? e.message : 'Failed to load appointments');
     } finally {
       if (seq === loadSeqRef.current) setLoading(false);
     }
-  }, [calendarRangeReady, dashboardView, rangeFrom, rangeTo, statusFilter]);
+  }, [calendarRangeReady, dashboardView, providerId, rangeFrom, rangeTo, statusFilter]);
 
   function setView(v: DashboardView) {
     if (v !== dashboardView) {
@@ -296,10 +347,11 @@ export default function ProviderDashboardPage() {
   }, [appointments, search]);
 
   const stats = useMemo(() => {
-    const total = appointments.length;
-    const confirmed = appointments.filter((a) => a.status === 'confirmed').length;
-    const pending = appointments.filter((a) => a.status === 'pending').length;
-    const cancelled = appointments.filter((a) => a.status === 'cancelled').length;
+    const slotwise = appointments.filter((a) => !a.readOnly);
+    const total = slotwise.length;
+    const confirmed = slotwise.filter((a) => a.status === 'confirmed').length;
+    const pending = slotwise.filter((a) => a.status === 'pending').length;
+    const cancelled = slotwise.filter((a) => a.status === 'cancelled').length;
     return { total, confirmed, pending, cancelled };
   }, [appointments]);
 
@@ -437,12 +489,14 @@ export default function ProviderDashboardPage() {
               {dashboardView === 'calendar' ? (
                 <AppointmentCalendar
                   appointments={appointments}
-                  loading={loading}
+                  loading={loading || !calendarRangeReady}
                   colorMode="status"
                   detailPathPrefix="/provider/appointments"
                   timezone={tz}
                   scheduleBounds={scheduleBounds}
                   focusStartUtc={calendarFocusUtc}
+                  sourceFilters={sourceFilters}
+                  onSourceFiltersChange={setSourceFilters}
                   onRangeChange={(from, to) => {
                     if (!calendarRangeReady || from !== rangeFrom || to !== rangeTo) {
                       setLoading(true);

@@ -1,9 +1,24 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { DateTime } from 'luxon';
+import { AppointmentSource } from '@pkg/shared-types';
+import { AppointmentsService } from '../appointments/appointments.service';
+import { AvailabilityService } from '../availability/availability.service';
 import { buildPublicBookingEventUrl, buildShortBookingSessionUrl } from '../common/booking-link.util';
-import { buildAppointmentWebhookPayload } from '../integration/appointment-webhook-payload';
+import {
+  appointmentPartnerViewLinks,
+  buildAppointmentWebhookPayload,
+} from '../integration/appointment-webhook-payload';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePartnerBookingLinkDto } from './dto/create-booking-link.dto';
 import { CreatePartnerBookingSessionDto } from './dto/create-booking-session.dto';
+import type {
+  CreatePartnerAppointmentDto,
+  PartnerAvailabilityQueryDto,
+} from './dto/partner-booking.dto';
 import type { PartnerAuthContext } from './partner-api-key.guard';
 import {
   generatePartnerSessionToken,
@@ -12,7 +27,11 @@ import {
 
 @Injectable()
 export class PartnerService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private availability: AvailabilityService,
+    private appointments: AppointmentsService,
+  ) {}
 
   /** Leads Reach / partner connect — org metadata + all bookable service/provider pairs. */
   async bootstrap(partner: PartnerAuthContext) {
@@ -36,7 +55,14 @@ export class PartnerService {
         },
       },
       include: {
-        service: { select: { id: true, name: true, locationId: true } },
+        service: {
+          select: {
+            id: true,
+            name: true,
+            locationId: true,
+            durationMinutes: true,
+          },
+        },
         provider: { select: { id: true, name: true, locationId: true } },
       },
       orderBy: [{ service: { name: 'asc' } }, { provider: { name: 'asc' } }],
@@ -49,6 +75,8 @@ export class PartnerService {
         serviceName: l.service.name,
         providerId: l.provider.id,
         providerName: l.provider.name,
+        locationId: l.service.locationId,
+        durationMinutes: l.service.durationMinutes,
       }));
 
     return {
@@ -91,7 +119,207 @@ export class PartnerService {
     if (!link) {
       throw new BadRequestException('Provider is not assigned to this service');
     }
-    return { service, provider };
+
+    const location = await this.prisma.location.findFirst({
+      where: { id: service.locationId, organizationId },
+    });
+    if (!location) throw new NotFoundException('Location not found');
+
+    return { service, provider, location };
+  }
+
+  private formatSlotInZone(isoUtc: string, timezone: string): string {
+    const dt = DateTime.fromISO(isoUtc, { zone: 'utc' }).setZone(timezone);
+    if (!dt.isValid) return isoUtc;
+    return dt.toISO({ suppressMilliseconds: true }) ?? isoUtc;
+  }
+
+  private parseRange(fromRaw: string, toRaw: string) {
+    const from = DateTime.fromISO(fromRaw, { setZone: true });
+    const to = DateTime.fromISO(toRaw, { setZone: true });
+    if (!from.isValid || !to.isValid) {
+      throw new BadRequestException('from and to must be valid ISO datetimes');
+    }
+    if (to <= from) {
+      throw new BadRequestException('to must be after from');
+    }
+    const maxDays = 62;
+    if (to.diff(from, 'days').days > maxDays) {
+      throw new BadRequestException(`Date range cannot exceed ${maxDays} days`);
+    }
+    return { from, to };
+  }
+
+  /** GET /partner/v1/availability — free bookable slots for AI SDR. */
+  async listAvailability(partner: PartnerAuthContext, query: PartnerAvailabilityQueryDto) {
+    const { service, provider, location } = await this.assertServiceProviderPair(
+      partner.organizationId,
+      query.serviceId,
+      query.providerId,
+    );
+
+    const { from, to } = this.parseRange(query.from, query.to);
+    const displayTz = query.timezone?.trim() || location.timezone;
+    const fromDate = from.setZone(location.timezone).toISODate();
+    const toInclusive = to.minus({ milliseconds: 1 }).setZone(location.timezone);
+    const toDate = toInclusive.toISODate();
+    if (!fromDate || !toDate) {
+      throw new BadRequestException('Invalid date range');
+    }
+
+    const { slots } = await this.availability.getSlots({
+      locationId: location.id,
+      serviceId: service.id,
+      providerId: provider.id,
+      fromDate,
+      toDate,
+    });
+
+    const fromMs = from.toUTC().toMillis();
+    const toMs = to.toUTC().toMillis();
+    const free = slots
+      .filter((s) => s.status === 'available')
+      .filter((s) => {
+        const startMs = DateTime.fromISO(s.startUtc, { zone: 'utc' }).toMillis();
+        return startMs >= fromMs && startMs < toMs;
+      })
+      .map((s) => ({
+        start: this.formatSlotInZone(s.startUtc, displayTz),
+        end: this.formatSlotInZone(s.endUtc, displayTz),
+        providerId: provider.id,
+        serviceId: service.id,
+      }));
+
+    return {
+      providerId: provider.id,
+      serviceId: service.id,
+      timezone: displayTz,
+      slots: free,
+    };
+  }
+
+  /** GET /partner/v1/providers/:providerId/services/:serviceId/next-slots */
+  async listNextSlots(
+    partner: PartnerAuthContext,
+    providerId: string,
+    serviceId: string,
+    limit = 5,
+    timezone?: string,
+  ) {
+    const { service, provider, location } = await this.assertServiceProviderPair(
+      partner.organizationId,
+      serviceId,
+      providerId,
+    );
+
+    const displayTz = timezone?.trim() || location.timezone;
+    const take = Math.min(Math.max(limit || 5, 1), 20);
+    const collected: Array<{
+      start: string;
+      end: string;
+      providerId: string;
+      serviceId: string;
+    }> = [];
+
+    let cursor = DateTime.now().setZone(location.timezone).startOf('day');
+    for (let day = 0; day < 28 && collected.length < take; day++) {
+      const fromDate = cursor.toISODate();
+      if (!fromDate) break;
+      const { slots } = await this.availability.getSlots({
+        locationId: location.id,
+        serviceId: service.id,
+        providerId: provider.id,
+        fromDate,
+        toDate: fromDate,
+      });
+      for (const s of slots) {
+        if (s.status !== 'available') continue;
+        const startMs = DateTime.fromISO(s.startUtc, { zone: 'utc' }).toMillis();
+        if (startMs < Date.now()) continue;
+        collected.push({
+          start: this.formatSlotInZone(s.startUtc, displayTz),
+          end: this.formatSlotInZone(s.endUtc, displayTz),
+          providerId: provider.id,
+          serviceId: service.id,
+        });
+        if (collected.length >= take) break;
+      }
+      cursor = cursor.plus({ days: 1 });
+    }
+
+    return {
+      providerId: provider.id,
+      serviceId: service.id,
+      timezone: displayTz,
+      slots: collected,
+    };
+  }
+
+  /** POST /partner/v1/appointments — server-side book for conversational AI. */
+  async createAppointment(partner: PartnerAuthContext, dto: CreatePartnerAppointmentDto) {
+    const { service, provider, location } = await this.assertServiceProviderPair(
+      partner.organizationId,
+      dto.serviceId,
+      dto.providerId,
+    );
+
+    const start = DateTime.fromISO(dto.start, { setZone: true });
+    if (!start.isValid) {
+      throw new BadRequestException('start must be a valid ISO datetime');
+    }
+
+    const customerTimezone =
+      dto.timezone?.trim() || start.zoneName || location.timezone;
+
+    const metadata: Record<string, string> = {};
+    if (dto.ref?.trim()) metadata.ref = dto.ref.trim().slice(0, 128);
+    if (dto.leadLabel?.trim()) metadata.leadLabel = dto.leadLabel.trim().slice(0, 200);
+
+    const booked = await this.appointments.book(
+      {
+        serviceId: service.id,
+        providerId: provider.id,
+        locationId: location.id,
+        startUtc: start.toUTC().toISO() ?? dto.start,
+        customerName: dto.customerName.trim(),
+        customerEmail: dto.customerEmail.trim().toLowerCase(),
+        customerPhone: dto.customerPhone.trim(),
+        notes: dto.notes?.trim(),
+        meetingLink: dto.meetingLink?.trim(),
+        meetingType: dto.meetingType?.trim(),
+        campaign: dto.campaign?.trim(),
+        source: dto.source?.trim() || 'leadsreach',
+        returnUrl: dto.returnUrl?.trim(),
+        customerTimezone,
+        metadata: Object.keys(metadata).length ? JSON.stringify(metadata) : undefined,
+      },
+      AppointmentSource.API,
+    );
+
+    const appt = await this.prisma.appointment.findFirst({
+      where: { id: booked.id, organizationId: partner.organizationId },
+      include: {
+        customer: { select: { email: true, name: true } },
+        service: { select: { name: true } },
+        provider: { select: { name: true } },
+      },
+    });
+    if (!appt) throw new NotFoundException('Appointment not found after booking');
+
+    const displayTz = customerTimezone;
+    const viewLinks = appointmentPartnerViewLinks(appt.manageToken, appt.id);
+
+    return {
+      id: appt.id,
+      status: appt.status === 'confirmed' ? 'booked' : appt.status,
+      start: this.formatSlotInZone(appt.startUtc.toISOString(), displayTz),
+      end: this.formatSlotInZone(appt.endUtc.toISOString(), displayTz),
+      providerId: appt.providerId,
+      serviceId: appt.serviceId,
+      manageUrl: viewLinks.manageUrl,
+      viewUrl: viewLinks.viewUrl,
+      meetingLink: appt.meetingLink ?? null,
+    };
   }
 
   async createBookingSession(partner: PartnerAuthContext, dto: CreatePartnerBookingSessionDto) {
@@ -126,6 +354,8 @@ export class PartnerService {
         serviceId: dto.serviceId,
         providerId: dto.providerId,
         leadLabel: dto.leadLabel?.slice(0, 200),
+        meetingLink: dto.meetingLink?.trim().slice(0, 500),
+        meetingType: dto.meetingType?.trim().slice(0, 120),
       },
     });
 
@@ -171,6 +401,8 @@ export class PartnerService {
       customerPhone: session.customerPhone,
       serviceId: session.serviceId,
       providerId: session.providerId,
+      meetingLink: session.meetingLink,
+      meetingType: session.meetingType,
       expiresAt: session.expiresAt.toISOString(),
     };
   }

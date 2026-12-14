@@ -4,14 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { formatInTimeZone } from 'date-fns-tz';
-import {
-  CalendarClock,
-  CheckCircle2,
-  Mail,
-  Phone,
-  User,
-  XCircle,
-} from 'lucide-react';
+import { CalendarClock, CheckCircle2, Mail, Phone, Tag, User, Video, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, apiAuth } from '@/lib/api';
 import { useStaffSession } from '@/lib/useStaffSession';
@@ -45,6 +38,8 @@ type Appointment = {
   source: string;
   product?: string | null;
   campaign?: string | null;
+  meetingLink?: string | null;
+  meetingType?: string | null;
   manageToken: string;
   rescheduleCount: number;
   locationId: string;
@@ -101,12 +96,33 @@ export default function AdminAppointmentDetailPage() {
   async function setStatus(status: string) {
     setStatusLoading(status);
     try {
-      const updated = await apiAuth<Appointment>(`/appointments/admin/${id}/status`, {
+      const updated = await apiAuth<
+        Appointment & {
+          noShowFee?: {
+            required?: boolean;
+            noShowFeeCents?: number;
+            checkoutUrl?: string | null;
+          };
+        }
+      >(`/appointments/admin/${id}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
       setAppt(updated);
-      toast.success(`Marked as ${status.replace(/_/g, ' ')}`);
+      if (status === 'no_show' && updated.noShowFee?.checkoutUrl) {
+        toast.success('Marked no-show — payment link emailed to customer', {
+          action: {
+            label: 'Open fee link',
+            onClick: () => window.open(updated.noShowFee!.checkoutUrl!, '_blank'),
+          },
+        });
+      } else if (status === 'no_show' && updated.noShowFee?.required) {
+        toast.success(
+          `Marked no-show — fee ${(updated.noShowFee.noShowFeeCents ?? 0) / 100} pending`,
+        );
+      } else {
+        toast.success(`Marked as ${status.replace(/_/g, ' ')}`);
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Update failed');
     } finally {
@@ -217,6 +233,31 @@ export default function AdminAppointmentDetailPage() {
                   <div>
                     <dt className="text-text-muted">Link name</dt>
                     <dd className="mt-0.5 font-medium">{appt.campaign}</dd>
+                  </div>
+                )}
+                {appt.meetingType && (
+                  <div>
+                    <dt className="text-text-muted">Meeting type</dt>
+                    <dd className="mt-0.5 flex items-center gap-1.5 font-medium">
+                      <Tag className="h-4 w-4 shrink-0 text-text-muted" />
+                      {appt.meetingType}
+                    </dd>
+                  </div>
+                )}
+                {appt.meetingLink && (
+                  <div className="sm:col-span-2">
+                    <dt className="text-text-muted">Meeting link</dt>
+                    <dd className="mt-0.5 font-medium">
+                      <a
+                        href={appt.meetingLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-start gap-1.5 break-all text-brand-700 hover:underline dark:text-brand-300"
+                      >
+                        <Video className="mt-0.5 h-4 w-4 shrink-0" />
+                        {appt.meetingLink}
+                      </a>
+                    </dd>
                   </div>
                 )}
               </dl>

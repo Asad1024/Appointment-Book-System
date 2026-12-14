@@ -1,10 +1,11 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@pkg/shared-types';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { SettingsService } from './settings.service';
+import { MessagingService } from '../integrations/messaging.service';
 import type {
   TemplateAudience,
   TemplateChannel,
@@ -16,7 +17,10 @@ import type {
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('settings')
 export class SettingsController {
-  constructor(private settings: SettingsService) {}
+  constructor(
+    private settings: SettingsService,
+    private messaging: MessagingService,
+  ) {}
 
   @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN, UserRole.LOCATION_MANAGER)
   @Get('organization')
@@ -67,6 +71,63 @@ export class SettingsController {
     },
   ) {
     return this.settings.updateOrganization(req.user.orgId, body);
+  }
+
+  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Get('messaging')
+  getMessaging(@Req() req: { user: { orgId: string } }) {
+    return this.messaging.getStatus(req.user.orgId);
+  }
+
+  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('messaging/resend/verify')
+  verifyResend(@Body() body: { apiKey: string }) {
+    return this.messaging.verifyResendApiKey(body.apiKey);
+  }
+
+  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Put('messaging/resend')
+  connectResend(
+    @Req() req: { user: { orgId: string } },
+    @Body() body: { apiKey: string; fromEmail: string; fromName?: string | null },
+  ) {
+    return this.messaging.connectResend(req.user.orgId, body);
+  }
+
+  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Delete('messaging/resend')
+  disconnectResend(@Req() req: { user: { orgId: string } }) {
+    return this.messaging.disconnectResend(req.user.orgId);
+  }
+
+  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('messaging/resend/test')
+  testResend(
+    @Req() req: { user: { orgId: string } },
+    @Body() body: { to: string; subject?: string; message?: string },
+  ) {
+    return this.messaging.sendTestResendEmail(req.user.orgId, body);
+  }
+
+  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('messaging/whatsapp/connect')
+  connectWhatsApp(@Req() req: { user: { orgId: string } }) {
+    return this.messaging.createWhatsAppConnectLink(req.user.orgId);
+  }
+
+  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Delete('messaging/whatsapp')
+  disconnectWhatsApp(@Req() req: { user: { orgId: string } }) {
+    return this.messaging.disconnectWhatsApp(req.user.orgId);
+  }
+
+  @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)
+  @Post('messaging/whatsapp/test')
+  testWhatsApp(
+    @Req() req: { user: { orgId: string } },
+    @Body() body: { to: string; message?: string },
+  ) {
+    return this.messaging.sendTestWhatsApp(req.user.orgId, body);
   }
 
   @Roles(UserRole.ORG_ADMIN, UserRole.SUPER_ADMIN)

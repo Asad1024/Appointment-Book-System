@@ -61,6 +61,16 @@ export class BookAppointmentDto {
   notes?: string;
 
   @IsOptional()
+  @IsUrl({ require_tld: false })
+  @MaxLength(500)
+  meetingLink?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  meetingType?: string;
+
+  @IsOptional()
   @IsString()
   product?: string;
 
@@ -102,4 +112,16 @@ export class BookAppointmentDto {
   @IsArray()
   @IsInt({ each: true })
   reminderOffsetsMinutes?: number[];
+
+  /** weekly | biweekly | monthly — creates a series after the first slot. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  recurrenceFrequency?: string;
+
+  /** Total occurrences including the first (2–26). */
+  @IsOptional()
+  @IsInt()
+  @Type(() => Number)
+  recurrenceCount?: number;
 }

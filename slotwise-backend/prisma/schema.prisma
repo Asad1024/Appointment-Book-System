@@ -39,6 +39,7 @@ model Organization {
   outboundWebhooks         OutboundWebhook[]
   partnerBookingSessions   PartnerBookingSession[]
   notificationTemplates    NotificationTemplate[]
+  messagingConnections     OrganizationMessagingConnection[]
   billingHistoryEntries    BillingHistory[]
   customerAssistantThreads CustomerAssistantThread[]
 
@@ -101,6 +102,8 @@ model PartnerBookingSession {
   providerId     String?   @map("provider_id")
   leadLabel      String?   @map("lead_label")
   campaign       String?
+  meetingLink    String?   @map("meeting_link")
+  meetingType    String?   @map("meeting_type")
   createdAt      DateTime  @default(now()) @map("created_at")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -184,6 +187,7 @@ model User {
   invitesSent              TeamInvite[]              @relation("InvitedBy")
   authoredNotes            AppointmentNote[]         @relation("NoteAuthor")
   customerAssistantThreads CustomerAssistantThread[]
+  calendarConnections      ProviderCalendarConnection[]
 
   @@map("users")
 }
@@ -228,7 +232,7 @@ model Provider {
   serviceProviders   ServiceProvider[]
   appointments       Appointment[]
   waitlist           Waitlist[]
-  calendarConnection ProviderCalendarConnection?
+  calendarConnections ProviderCalendarConnection[]
 
   @@unique([organizationId, slug])
   @@index([locationId, archivedAt])
@@ -237,7 +241,8 @@ model Provider {
 
 model ProviderCalendarConnection {
   id           String   @id @default(uuid())
-  providerId   String   @unique @map("provider_id")
+  providerId   String?  @map("provider_id")
+  userId       String?  @map("user_id")
   calendarType String   @default("google") @map("calendar_type")
   accessToken  String   @map("access_token") @db.Text
   refreshToken String   @map("refresh_token") @db.Text
@@ -246,8 +251,13 @@ model ProviderCalendarConnection {
   connectedAt  DateTime @default(now()) @map("connected_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
-  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  provider Provider? @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  user     User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([providerId, calendarType], map: "pcc_provider_type_uk")
+  @@unique([userId, calendarType], map: "pcc_user_type_uk")
+  @@index([providerId])
+  @@index([userId])
   @@map("provider_calendar_connections")
 }
 
@@ -263,6 +273,12 @@ model Service {
   bufferBeforeMinutes Int       @default(0) @map("buffer_before_minutes")
   bufferAfterMinutes  Int       @default(10) @map("buffer_after_minutes")
   priceCents          Int?      @map("price_cents")
+  /// When set (>0) and booking payments enabled, checkout charges this first.
+  depositCents        Int?      @map("deposit_cents")
+  /// When true and depositCents set, collect deposit at booking (balance later).
+  depositRequired     Boolean   @default(false) @map("deposit_required")
+  /// Optional fee charged when the appointment is marked no-show.
+  noShowFeeCents      Int?      @map("no_show_fee_cents")
   requiresApproval    Boolean   @default(false) @map("requires_approval")
   isDefault           Boolean   @default(false) @map("is_default")
   isActive            Boolean   @default(true) @map("is_active")
@@ -413,12 +429,29 @@ model Appointment {
   reminderOffsetsMinutes String    @default("[]") @map("reminder_offsets_minutes")
   remindersSentMinutes   String    @default("[]") @map("reminders_sent_minutes")
   notes                  String?
+  meetingLink            String?   @map("meeting_link")
+  meetingType            String?   @map("meeting_type")
   paymentStatus          String    @default("not_required") @map("payment_status")
   stripePaymentIntentId  String?   @unique @map("stripe_payment_intent_id")
   amountPaidCents        Int?      @map("amount_paid_cents")
-  googleCalendarEventId  String?   @map("google_calendar_event_id")
-  createdAt              DateTime  @default(now()) @map("created_at")
-  updatedAt              DateTime  @updatedAt @map("updated_at")
+  /// Remaining balance after deposit (cents).
+  balanceDueCents        Int?      @map("balance_due_cents")
+  /// Shared id for a recurring series; null for one-off bookings.
+  seriesId               String?   @map("series_id")
+  /// 0-based index within the series.
+  seriesIndex            Int?      @map("series_index")
+  /// JSON recurrence rule used to generate the series.
+  recurrenceRule         String?   @map("recurrence_rule") @db.Text
+  /// Fee requested after a no-show (deposit balance and/or service no-show fee).
+  noShowFeeCents         Int?      @map("no_show_fee_cents")
+  /// not_applicable | pending | paid | waived | failed
+  noShowFeeStatus        String?   @map("no_show_fee_status")
+  noShowFeeCheckoutUrl   String?   @map("no_show_fee_checkout_url") @db.Text
+  noShowFeeSessionId     String?   @unique @map("no_show_fee_session_id")
+  googleCalendarEventId    String?   @map("google_calendar_event_id")
+  microsoftCalendarEventId String?   @map("microsoft_calendar_event_id")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
 
   location         Location           @relation(fields: [locationId], references: [id])
   service          Service            @relation(fields: [serviceId], references: [id])
@@ -433,6 +466,7 @@ model Appointment {
   @@index([providerId, startUtc])
   @@index([locationId, startUtc])
   @@index([organizationId, status])
+  @@index([seriesId])
   @@map("appointments")
 }
 
@@ -483,6 +517,27 @@ model NotificationTemplate {
   @@index([organizationId, channel, audience, eventType], map: "nt_org_channel_audience_event_idx")
   @@index([organizationId, isDefault], map: "nt_org_is_default_idx")
   @@map("notification_templates")
+}
+
+model OrganizationMessagingConnection {
+  id                String    @id @default(uuid())
+  organizationId    String    @map("organization_id")
+  channel           String
+  status            String    @default("disconnected")
+  resendApiKey      String?   @map("resend_api_key") @db.Text
+  resendFromEmail   String?   @map("resend_from_email")
+  resendFromName    String?   @map("resend_from_name")
+  unipileAccountId  String?   @map("unipile_account_id")
+  displayPhone      String?   @map("display_phone")
+  connectedAt       DateTime? @map("connected_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, channel], map: "omc_org_channel_uidx")
+  @@index([organizationId], map: "omc_org_idx")
+  @@map("organization_messaging_connections")
 }
 
 model Waitlist {

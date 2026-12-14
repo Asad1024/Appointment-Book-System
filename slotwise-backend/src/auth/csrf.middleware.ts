@@ -41,8 +41,16 @@ function getCsrfSessionIdentifier(req: Request): string {
   return 'anonymous';
 }
 
+function resolveCsrfSecret(): string {
+  const secret = (process.env.CSRF_SECRET ?? process.env.JWT_SECRET ?? '').trim();
+  if (!secret) {
+    throw new Error('CSRF_SECRET (or JWT_SECRET) must be set before handling CSRF');
+  }
+  return secret;
+}
+
 const { generateCsrfToken, validateRequest } = doubleCsrf({
-  getSecret: () => process.env.CSRF_SECRET ?? process.env.JWT_SECRET ?? 'csrf-dev-secret',
+  getSecret: () => resolveCsrfSecret(),
   cookieName: 'csrf_token',
   cookieOptions: {
     httpOnly: true,
@@ -62,6 +70,9 @@ export class CsrfMiddleware implements NestMiddleware {
     if (
       req.path.startsWith('/health') ||
       req.path === '/payments/webhook' ||
+      req.path === '/integrations/unipile/notify' ||
+      // Server-to-server from the web app; carries no cookies, so CSRF does not apply.
+      req.path === '/auth/web-gate/verify' ||
       req.path.startsWith('/partner/')
     ) {
       return next();

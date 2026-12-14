@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Building2,
   Copy,
@@ -229,6 +229,7 @@ function resolveSettingsTab(
 
 export default function AdminSettingsPage() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const { locationId, refresh } = useAdminLocation();
   const { isOrgAdmin } = useStaffSession({ redirectToLogin: false });
   const { theme, resolvedTheme, setTheme } = useTheme();
@@ -333,8 +334,17 @@ export default function AdminSettingsPage() {
   }, [selectedLocation]);
 
   useEffect(() => {
-    setActiveTab(resolveSettingsTab(searchParams.get('tab'), isOrgAdmin));
-  }, [searchParams, isOrgAdmin]);
+    const tab = searchParams.get('tab');
+    if (tab === 'messaging') {
+      const whatsapp = searchParams.get('whatsapp');
+      const next = whatsapp
+        ? `/admin/integrations?whatsapp=${encodeURIComponent(whatsapp)}`
+        : '/admin/integrations';
+      router.replace(next);
+      return;
+    }
+    setActiveTab(resolveSettingsTab(tab, isOrgAdmin));
+  }, [searchParams, isOrgAdmin, router]);
 
   async function saveBranding(e: React.FormEvent) {
     e.preventDefault();

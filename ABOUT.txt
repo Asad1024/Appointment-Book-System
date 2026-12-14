@@ -1,0 +1,51 @@
+Slotwise
+========
+
+What it is
+----------
+Slotwise (also named SparkAppointmentAi in the app folders) is a multi-tenant
+appointment booking platform. Businesses sign up as organizations, set up
+locations, staff, and services, and let customers book online. A platform
+admin layer sits above all organizations.
+
+What it is about
+----------------
+Organizations run their own booking site. Customers pick a service and a
+provider, choose an open slot, and confirm. Staff manage the calendar,
+approvals, payments, and reminders. Partners can send people in through
+short booking links. The product also supports paid plans for the
+organizations themselves.
+
+Tech facts
+----------
+- Frontend: Next.js 14, React 18, TypeScript, Tailwind CSS, Radix UI,
+  Redux Toolkit, React Hook Form, Zod. Dev server on port 3002.
+- Backend: NestJS 10, TypeScript, Prisma, MySQL. REST API with Swagger.
+- Auth: JWT, email verification, password reset, CSRF, rate limiting.
+- Jobs: Redis and BullMQ for reminders and background work.
+- Payments: Stripe (subscriptions, booking charges, deposits, no-show fees).
+- Calendars: Google Calendar and Microsoft Calendar.
+- Messaging: email (Nodemailer) and WhatsApp (Unipile).
+- AI: OpenAI for a customer booking assistant and service descriptions.
+- Shared code: shared-types and a scheduling-core package.
+- Monitoring: Sentry. Security extras: Helmet, bcrypt password hashes.
+
+Features
+--------
+- Public booking pages, embeddable booking widgets, and partner booking links.
+- Organizations, locations, providers, services, and team invites with roles
+  (platform, admin, provider, customer).
+- Weekly availability, blocked time, buffers, lead time, booking window,
+  and cancellation cutoff.
+- Book, reschedule, and cancel appointments. Recurring series. Optional
+  approval before a booking is confirmed.
+- Intake questions on a service. Customer notes and reviews.
+- Waitlist when a slot is full, with notify and leave.
+- Booking payments: full price or deposit, balance due, and no-show fees.
+- Organization billing: plans, checkout, and invoice history.
+- Email and WhatsApp reminders, plus editable notification templates.
+- Calendar sync so bookings show on Google and Microsoft calendars.
+- Meeting links on appointments.
+- Reports for providers, admins, and the platform.
+- API keys and outbound webhooks for integrations.
+- In-app customer assistant that can help with booking.

@@ -11,13 +11,15 @@ import {
   AppointmentSource,
   AppointmentStatus,
   AuditAction,
+  RecurrenceFrequency,
   UserRole,
   buildReminderScheduleForAppointment,
+  expandRecurrenceStarts,
   parseReminderOffsetsJson,
   parseRemindersSentJson,
 } from '@pkg/shared-types';
 import { canReschedule } from '@pkg/scheduling-core';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { DateTime } from 'luxon';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -36,6 +38,7 @@ import { CalendarSyncService } from '../integrations/calendar-sync.service';
 import { IntakeValidationService } from './intake-validation.service';
 import { AppointmentNotesService } from './appointment-notes.service';
 import { buildIcsContent, calendarEventFromAppointment } from '../common/calendar-export';
+import { EmailService } from '../notifications/email.service';
 
 const STATUS_TRANSITIONS: Record<string, AppointmentStatus[]> = {
   [AppointmentStatus.PENDING]: [
@@ -75,6 +78,7 @@ export class AppointmentsService {
     private intakeValidation: IntakeValidationService,
     private appointmentNotes: AppointmentNotesService,
     private reminderConfig: ReminderConfigService,
+    private email: EmailService,
   ) {}
 
   private generateManageToken(): string {
@@ -117,6 +121,8 @@ export class AppointmentsService {
     manageToken: string;
     startUtc: Date;
     endUtc: Date;
+    seriesId?: string | null;
+    seriesIndex?: number | null;
   }) {
     return {
       id: appointment.id,
@@ -125,6 +131,9 @@ export class AppointmentsService {
       manageUrl: `/manage/${appointment.manageToken}?partner=1`,
       startUtc: appointment.startUtc.toISOString(),
       endUtc: appointment.endUtc.toISOString(),
+      ...(appointment.seriesId
+        ? { seriesId: appointment.seriesId, seriesIndex: appointment.seriesIndex ?? 0 }
+        : {}),
     };
   }
 
@@ -162,6 +171,10 @@ export class AppointmentsService {
         }
         return parsed;
       })(),
+      recurrenceFrequency: metadata.recurrenceFrequency || undefined,
+      recurrenceCount: metadata.recurrenceCount
+        ? Number(metadata.recurrenceCount)
+        : undefined,
     };
 
     const source =
@@ -247,7 +260,27 @@ export class AppointmentsService {
     }
 
     await this.billing.assertLocationEnabled(org.id, dto.locationId);
-    await this.billing.assertCanAcceptBooking(org.id);
+
+    const durationMs = endUtc.getTime() - startUtc.getTime();
+    const recurrenceFrequency = (dto.recurrenceFrequency ?? RecurrenceFrequency.NONE).toLowerCase();
+    const recurrenceCount = Math.min(26, Math.max(1, Number(dto.recurrenceCount ?? 1) || 1));
+    const isSeries =
+      recurrenceCount > 1 &&
+      (recurrenceFrequency === RecurrenceFrequency.WEEKLY ||
+        recurrenceFrequency === RecurrenceFrequency.BIWEEKLY ||
+        recurrenceFrequency === RecurrenceFrequency.MONTHLY);
+    const seriesStarts = isSeries
+      ? expandRecurrenceStarts(startUtc, {
+          frequency: recurrenceFrequency as RecurrenceFrequency,
+          count: recurrenceCount,
+        })
+      : [startUtc];
+    const seriesId = isSeries ? randomUUID() : null;
+    const recurrenceRule = isSeries
+      ? JSON.stringify({ frequency: recurrenceFrequency, count: recurrenceCount })
+      : null;
+
+    await this.billing.assertCanAcceptBooking(org.id, seriesStarts.length);
 
     const intakeToSave = await this.intakeValidation.validateAndPrepare(
       dto.serviceId,
@@ -260,9 +293,25 @@ export class AppointmentsService {
       dto.stripePaymentIntentId,
     );
 
+    // Re-check later occurrences in a series (index 0 already validated above).
+    for (let i = 1; i < seriesStarts.length; i++) {
+      const occurrenceStart = seriesStarts[i]!;
+      const occurrenceEnd = new Date(occurrenceStart.getTime() + durationMs);
+      await this.validation.assertSlotAvailable(
+        dto.locationId,
+        dto.serviceId,
+        providerId,
+        occurrenceStart,
+        occurrenceEnd,
+      );
+    }
+
     try {
       const result = await this.withInteractiveTx(async (tx) => {
-        await this.validation.assertNoOverlap(tx, providerId, startUtc, endUtc);
+        for (const occurrenceStart of seriesStarts) {
+          const occurrenceEnd = new Date(occurrenceStart.getTime() + durationMs);
+          await this.validation.assertNoOverlap(tx, providerId, occurrenceStart, occurrenceEnd);
+        }
 
         const normalizedEmail = dto.customerEmail.toLowerCase();
         const existingCustomer = await tx.customer.findUnique({
@@ -351,61 +400,85 @@ export class AppointmentsService {
           });
         }
 
-        const appointment = await tx.appointment.create({
-          data: {
-            organizationId: org.id,
-            locationId: dto.locationId,
-            serviceId: dto.serviceId,
-            providerId,
-            customerId: customer.id,
-            startUtc,
-            endUtc,
-            timezone: location.timezone,
-            customerTimezone: dto.customerTimezone,
-            status: service.requiresApproval
-              ? AppointmentStatus.PENDING
-              : AppointmentStatus.CONFIRMED,
-            source: dto.source ?? source,
-            product: dto.product,
-            campaign: dto.campaign,
-            returnUrl: dto.returnUrl,
-            metadata: dto.metadata,
-            idempotencyKey: dto.idempotencyKey,
-            manageToken: this.generateManageToken(),
-            reminderOffsetsMinutes: this.reminderConfig.offsetsForStorage(snapshotOffsets),
-            notes: dto.notes,
-            paymentStatus: payment.required
-              ? payment.waived
-                ? 'waived'
-                : 'paid'
-              : 'not_required',
-            stripePaymentIntentId: payment.required ? payment.paymentIntentId : null,
-            amountPaidCents: payment.required ? payment.amountPaidCents : null,
-          },
-          include: {
-            service: true,
-            provider: true,
-            customer: true,
-            location: true,
-          },
-        });
+        const appointments = [];
+        for (const [seriesIndex, occurrenceStart] of seriesStarts.entries()) {
+          const occurrenceEnd = new Date(occurrenceStart.getTime() + durationMs);
+          const isFirst = seriesIndex === 0;
+          const appointment = await tx.appointment.create({
+            data: {
+              organizationId: org.id,
+              locationId: dto.locationId,
+              serviceId: dto.serviceId,
+              providerId,
+              customerId: customer.id,
+              startUtc: occurrenceStart,
+              endUtc: occurrenceEnd,
+              timezone: location.timezone,
+              customerTimezone: dto.customerTimezone,
+              status: service.requiresApproval
+                ? AppointmentStatus.PENDING
+                : AppointmentStatus.CONFIRMED,
+              source: dto.source ?? source,
+              product: dto.product,
+              campaign: dto.campaign,
+              returnUrl: dto.returnUrl,
+              metadata: dto.metadata,
+              idempotencyKey: isFirst ? dto.idempotencyKey : undefined,
+              manageToken: this.generateManageToken(),
+              reminderOffsetsMinutes: this.reminderConfig.offsetsForStorage(snapshotOffsets),
+              notes: dto.notes,
+              meetingLink: dto.meetingLink?.trim() || null,
+              meetingType: dto.meetingType?.trim() || null,
+              paymentStatus: isFirst
+                ? payment.required
+                  ? payment.waived
+                    ? 'waived'
+                    : payment.paymentStatus ?? 'paid'
+                  : 'not_required'
+                : 'not_required',
+              stripePaymentIntentId:
+                isFirst && payment.required ? payment.paymentIntentId : null,
+              amountPaidCents:
+                isFirst && payment.required ? payment.amountPaidCents : null,
+              balanceDueCents:
+                isFirst && payment.required ? payment.balanceDueCents ?? null : null,
+              seriesId,
+              seriesIndex: isSeries ? seriesIndex : null,
+              recurrenceRule,
+            },
+            include: {
+              service: true,
+              provider: true,
+              customer: true,
+              location: true,
+            },
+          });
 
-        await tx.appointmentEvent.create({
-          data: {
-            appointmentId: appointment.id,
-            action: AuditAction.CREATED,
-            actorUserId: actor?.id,
-            actorEmail: actor?.email,
-            payload: JSON.stringify({ source }),
-          },
-        });
+          await tx.appointmentEvent.create({
+            data: {
+              appointmentId: appointment.id,
+              action: AuditAction.CREATED,
+              actorUserId: actor?.id,
+              actorEmail: actor?.email,
+              payload: JSON.stringify({
+                source,
+                seriesId,
+                seriesIndex: isSeries ? seriesIndex : null,
+              }),
+            },
+          });
 
-        await this.intakeValidation.createResponses(tx, appointment.id, intakeToSave);
+          if (isFirst) {
+            await this.intakeValidation.createResponses(tx, appointment.id, intakeToSave);
+          }
+          appointments.push(appointment);
+        }
 
-        return appointment;
+        return appointments;
       });
 
-      const response = this.toBookResponse(result);
+      const first = result[0]!;
+      const response = this.toBookResponse(first);
 
       if (dto.idempotencyKey) {
         try {
@@ -417,28 +490,30 @@ export class AppointmentsService {
         }
       }
 
-      try {
-        await this.notifications.enqueueBookingConfirmation(result.id);
-      } catch (e) {
-        this.logger.warn(`Booking confirmation notification failed for ${result.id}`, e);
+      for (const appointment of result) {
+        try {
+          await this.notifications.enqueueBookingConfirmation(appointment.id);
+        } catch (e) {
+          this.logger.warn(`Booking confirmation notification failed for ${appointment.id}`, e);
+        }
       }
 
       this.runSideEffect('appointment.booked webhook', async () => {
         await this.webhooks.dispatchAppointmentBooked(
           org.id,
-          buildAppointmentWebhookPayload(result, { returnUrl: result.returnUrl }),
+          buildAppointmentWebhookPayload(first, { returnUrl: first.returnUrl }),
         );
       });
 
       this.runSideEffect('realtime emit appointment.created', () => {
         this.realtime.emit(org.id, {
           type: 'appointment.created',
-          appointmentId: result.id,
+          appointmentId: first.id,
         });
       });
 
       this.runSideEffect('calendar sync appointment.booked', async () => {
-        await this.calendarSync.onAppointmentBooked(result.id);
+        await this.calendarSync.onAppointmentBooked(first.id);
       });
 
       this.runSideEffect('waitlist fulfill after book', () => {
@@ -531,6 +606,8 @@ export class AppointmentsService {
     serviceId: string;
     providerId: string;
     notes: string | null;
+    meetingLink: string | null;
+    meetingType: string | null;
     returnUrl: string | null;
     source: string;
     reminderOffsetsMinutes: string;
@@ -563,6 +640,8 @@ export class AppointmentsService {
       serviceId: appt.serviceId,
       providerId: appt.providerId,
       notes: appt.notes,
+      meetingLink: appt.meetingLink,
+      meetingType: appt.meetingType,
       remindersEnabled: reminderOffsets.length > 0,
       reminders: buildReminderScheduleForAppointment({
         startUtc: appt.startUtc,
@@ -953,23 +1032,48 @@ export class AppointmentsService {
       this.runSideEffect('calendar sync appointment.cancelled (admin)', async () => {
         await this.calendarSync.onAppointmentCancelled(updated.id);
       });
-    } else {
-      this.emitAppointmentUpdated(organizationId, updated.id, 'appointment.updated');
-      this.runSideEffect('appointment.status webhook', async () => {
-        await this.webhooks.dispatchAppointmentStatusChanged(
-          organizationId,
-          buildAppointmentWebhookPayload(updated, {
-            previousStatus: appt.status,
-            newStatus: status,
-          }),
-        );
-      });
-      this.runSideEffect('calendar sync appointment.status', async () => {
-        await this.calendarSync.onAppointmentUpdated(updated.id);
-      });
+      return updated;
     }
 
-    return updated;
+    let noShowFee: Awaited<ReturnType<PaymentsService['createNoShowFeeCheckout']>> | null = null;
+    if (status === AppointmentStatus.NO_SHOW) {
+      try {
+        noShowFee = await this.payments.createNoShowFeeCheckout(updated.id, organizationId);
+        if (noShowFee.checkoutUrl && updated.customer?.email) {
+          this.runSideEffect('no-show fee email', async () => {
+            const amount = ((noShowFee!.noShowFeeCents ?? 0) / 100).toFixed(2);
+            const email = updated.customer?.email;
+            if (!email || !noShowFee?.checkoutUrl) return;
+            await this.email.send(
+              email,
+              `Payment due for missed appointment — ${updated.service.name}`,
+              `<p>You missed your appointment for <strong>${updated.service.name}</strong>.</p>
+               <p>A fee of <strong>${amount}</strong> is due.</p>
+               <p><a href="${noShowFee.checkoutUrl}">Pay securely online</a></p>`,
+              { organizationId },
+            );
+          });
+        }
+      } catch (e) {
+        this.logger.warn(`No-show fee checkout failed for ${updated.id}`, e);
+      }
+    }
+
+    this.emitAppointmentUpdated(organizationId, updated.id, 'appointment.updated');
+    this.runSideEffect('appointment.status webhook', async () => {
+      await this.webhooks.dispatchAppointmentStatusChanged(
+        organizationId,
+        buildAppointmentWebhookPayload(updated, {
+          previousStatus: appt.status,
+          newStatus: status,
+        }),
+      );
+    });
+    this.runSideEffect('calendar sync appointment.status', async () => {
+      await this.calendarSync.onAppointmentUpdated(updated.id);
+    });
+
+    return noShowFee ? { ...updated, noShowFee } : updated;
   }
 
   async getAdminDetail(

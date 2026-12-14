@@ -94,12 +94,33 @@ export default function ProviderAppointmentDetailPage() {
   async function setStatus(status: string) {
     setStatusLoading(status);
     try {
-      const updated = await apiAuth<Appointment>(`/appointments/admin/${id}/status`, {
+      const updated = await apiAuth<
+        Appointment & {
+          noShowFee?: {
+            required?: boolean;
+            noShowFeeCents?: number;
+            checkoutUrl?: string | null;
+          };
+        }
+      >(`/appointments/admin/${id}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
       setAppt(updated);
-      toast.success(`Marked as ${status.replace(/_/g, ' ')}`);
+      if (status === 'no_show' && updated.noShowFee?.checkoutUrl) {
+        toast.success('Marked no-show — payment link emailed to customer', {
+          action: {
+            label: 'Open fee link',
+            onClick: () => window.open(updated.noShowFee!.checkoutUrl!, '_blank'),
+          },
+        });
+      } else if (status === 'no_show' && updated.noShowFee?.required) {
+        toast.success(
+          `Marked no-show — fee ${(updated.noShowFee.noShowFeeCents ?? 0) / 100} pending`,
+        );
+      } else {
+        toast.success(`Marked as ${status.replace(/_/g, ' ')}`);
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Update failed');
     } finally {

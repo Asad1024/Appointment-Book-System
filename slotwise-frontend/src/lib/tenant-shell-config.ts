@@ -3,6 +3,7 @@ import {
   CalendarDays,
   KeyRound,
   LayoutDashboard,
+  Plug,
   UserPlus,
   Users,
   type LucideIcon,
@@ -38,6 +39,12 @@ export const tenantNavCategories: ShellNavCategory[] = [
     title: 'Admin',
     items: [
       { href: '/admin/team', label: 'Team', icon: UserPlus, adminOnly: true },
+      {
+        href: '/admin/integrations',
+        label: 'Integrations',
+        icon: Plug,
+        adminOnly: true,
+      },
       { href: '/admin/api-keys', label: 'Developers', icon: KeyRound, adminOnly: true, badge: 'Beta' },
     ],
   },

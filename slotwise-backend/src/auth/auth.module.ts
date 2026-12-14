@@ -11,9 +11,17 @@ import { AuthCookiesService } from './auth-cookies.service';
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
-    JwtModule.register({
-      secret: process.env.JWT_SECRET ?? 'dev-secret-change-me',
-      signOptions: { expiresIn: '15m' },
+    JwtModule.registerAsync({
+      useFactory: () => {
+        const secret = (process.env.JWT_SECRET ?? '').trim();
+        if (!secret) {
+          throw new Error('JWT_SECRET is required');
+        }
+        return {
+          secret,
+          signOptions: { expiresIn: '15m' as const },
+        };
+      },
     }),
   ],
   controllers: [AuthController],

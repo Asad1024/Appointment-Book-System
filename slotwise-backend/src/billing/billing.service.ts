@@ -154,7 +154,13 @@ export class BillingService {
   }
 
   private sanitizeReturnPath(path: string | undefined): string {
-    if (!path || !path.startsWith('/') || path.startsWith('//')) {
+    // "\" counts as "/" in URLs, so "/\evil.com" would leave the site.
+    if (
+      !path ||
+      !path.startsWith('/') ||
+      path.startsWith('//') ||
+      /[\\\u0000-\u001f\u007f]/.test(path)
+    ) {
       return '/admin/settings';
     }
     return path;
@@ -1379,7 +1385,7 @@ export class BillingService {
     return this.getSubscription(organizationId);
   }
 
-  async assertCanAcceptBooking(organizationId: string) {
+  async assertCanAcceptBooking(organizationId: string, slotsNeeded = 1) {
     const org = await this.prisma.organization.findUnique({
       where: { id: organizationId },
       select: {
@@ -1414,9 +1420,10 @@ export class BillingService {
       );
     }
 
+    const needed = Math.max(1, Math.floor(Number(slotsNeeded)) || 1);
     const limit = this.monthlyLimitFrom(org);
     const used = await this.countAppointmentsThisMonth(organizationId);
-    if (used >= limit) {
+    if (used + needed > limit) {
       throw this.planLimitException(
         'bookings',
         `Monthly booking limit reached (${limit}). Upgrade your plan to continue accepting bookings.`,

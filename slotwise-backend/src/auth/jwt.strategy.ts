@@ -35,9 +35,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload) {
-    if (payload.type === 'refresh') {
+    // Access tokens carry no `type`; refresh tokens and other signed tickets do.
+    if (payload.type) {
       throw new UnauthorizedException('Invalid token type');
     }
+    // Null when the user was deactivated or their organization suspended,
+    // so those sessions end on the next request instead of after refresh.
     const user = await this.auth.validateUser(payload.sub);
     if (!user) throw new UnauthorizedException();
     return {

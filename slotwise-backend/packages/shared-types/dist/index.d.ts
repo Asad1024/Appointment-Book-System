@@ -25,6 +25,37 @@ export declare enum AppointmentSource {
     ADMIN = "admin",
     API = "api"
 }
+/** Payment lifecycle for appointments (including deposits). */
+export declare enum PaymentStatus {
+    NOT_REQUIRED = "not_required",
+    PENDING = "pending",
+    DEPOSIT_PAID = "deposit_paid",
+    BALANCE_DUE = "balance_due",
+    PAID = "paid",
+    WAIVED = "waived",
+    FAILED = "failed"
+}
+/** How often a booked series repeats. */
+export declare enum RecurrenceFrequency {
+    NONE = "none",
+    WEEKLY = "weekly",
+    BIWEEKLY = "biweekly",
+    MONTHLY = "monthly"
+}
+export type RecurrenceRule = {
+    frequency: RecurrenceFrequency;
+    /** Total occurrences including the first (2–52). */
+    count: number;
+};
+export declare function chargeAmountCents(opts: {
+    priceCents: number | null | undefined;
+    depositCents: number | null | undefined;
+    collectDepositOnly?: boolean;
+}): {
+    amountCents: number;
+    paymentStatus: PaymentStatus;
+};
+export declare function expandRecurrenceStarts(firstStartUtc: Date, rule: RecurrenceRule): Date[];
 export declare enum IntakeFieldType {
     TEXT = "text",
     TEXTAREA = "textarea",
@@ -112,3 +143,4 @@ export interface ApiResponse<T> {
     data?: T;
     error?: string;
 }
+//# sourceMappingURL=index.d.ts.map

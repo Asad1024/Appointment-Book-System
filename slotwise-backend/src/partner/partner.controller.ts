@@ -1,9 +1,25 @@
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiHeader, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Public } from '../auth/public.decorator';
 import { CreatePartnerBookingLinkDto } from './dto/create-booking-link.dto';
 import { CreatePartnerBookingSessionDto } from './dto/create-booking-session.dto';
+import {
+  CreatePartnerAppointmentDto,
+  PartnerAvailabilityQueryDto,
+  PartnerNextSlotsQueryDto,
+} from './dto/partner-booking.dto';
 import { PartnerApiKeyGuard, type PartnerAuthContext } from './partner-api-key.guard';
 import { PartnerService } from './partner.service';
 
@@ -19,6 +35,42 @@ export class PartnerController {
   @Throttle({ default: { limit: 60, ttl: 60000 } })
   bootstrap(@Req() req: { partner: PartnerAuthContext }) {
     return this.partner.bootstrap(req.partner);
+  }
+
+  @Get('availability')
+  @Throttle({ default: { limit: 120, ttl: 60000 } })
+  listAvailability(
+    @Req() req: { partner: PartnerAuthContext },
+    @Query() query: PartnerAvailabilityQueryDto,
+  ) {
+    return this.partner.listAvailability(req.partner, query);
+  }
+
+  @Get('providers/:providerId/services/:serviceId/next-slots')
+  @Throttle({ default: { limit: 120, ttl: 60000 } })
+  listNextSlots(
+    @Req() req: { partner: PartnerAuthContext },
+    @Param('providerId') providerId: string,
+    @Param('serviceId') serviceId: string,
+    @Query() query: PartnerNextSlotsQueryDto,
+  ) {
+    return this.partner.listNextSlots(
+      req.partner,
+      providerId,
+      serviceId,
+      query.limit ?? 5,
+      query.timezone,
+    );
+  }
+
+  @Post('appointments')
+  @HttpCode(HttpStatus.CREATED)
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  createAppointment(
+    @Req() req: { partner: PartnerAuthContext },
+    @Body() dto: CreatePartnerAppointmentDto,
+  ) {
+    return this.partner.createAppointment(req.partner, dto);
   }
 
   @Post('booking-sessions')

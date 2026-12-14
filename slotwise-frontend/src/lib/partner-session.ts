@@ -17,6 +17,8 @@ export type PartnerBookingSession = {
   customerPhone?: string | null;
   serviceId?: string | null;
   providerId?: string | null;
+  meetingLink?: string | null;
+  meetingType?: string | null;
   expiresAt: string;
 };
 

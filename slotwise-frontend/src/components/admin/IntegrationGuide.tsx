@@ -104,7 +104,12 @@ function navLinkClass(isActive: boolean) {
 }
 
 export function IntegrationGuide() {
-  const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'https://api.your-domain.com';
+  // Partners call the API directly, so never show the relative /api/backend proxy path.
+  const configuredApi =
+    process.env.NEXT_PUBLIC_API_PUBLIC_URL ?? process.env.NEXT_PUBLIC_API_URL ?? '';
+  const apiBase = /^https?:\/\//i.test(configuredApi)
+    ? configuredApi
+    : 'https://api.your-domain.com';
   const webBase =
     typeof window !== 'undefined'
       ? window.location.origin
@@ -292,8 +297,15 @@ ${authHeaders}
   "customerEmail": "jane@example.com",
   "customerPhone": "+1234567890",
   "serviceId": "uuid-from-step-1",
-  "providerId": "uuid-from-step-1"
+  "providerId": "uuid-from-step-1",
+  "meetingLink": "https://meet.google.com/abc-defg-hij",
+  "meetingType": "Team meeting"
 }`}</CodeBlock>
+          <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-900/50">
+            Optional <code className="rounded bg-surface-muted px-1">meetingLink</code> and{' '}
+            <code className="rounded bg-surface-muted px-1">meetingType</code> are stored on the appointment when the
+            customer completes booking. They appear on the manage page, admin appointment detail, and webhook payload.
+          </p>
           <CodeBlock title="Response — redirect target">{`{
   "url": "${webBase}/b/short-token..."
 }`}</CodeBlock>
@@ -320,6 +332,8 @@ ${authHeaders}
     "ref": "YOUR_LEAD_OR_DEAL_ID",
     "customerEmail": "jane@example.com",
     "startUtc": "2026-05-20T10:00:00.000Z",
+    "meetingLink": "https://meet.google.com/abc-defg-hij",
+    "meetingType": "Team meeting",
     "manageUrl": "${webBase}/manage/..."
   }
 }`}</CodeBlock>
@@ -365,6 +379,28 @@ function isValidWebhook(rawBody, signature, secret) {
 
         <div className="space-y-3 pt-2">
           <p className="text-xs font-semibold uppercase tracking-wide text-text-secondary">Additional reference</p>
+          <Expandable title="Meeting link and meeting type">
+            <p>
+              Optional fields for virtual meetings. Send on{' '}
+              <code className="rounded bg-surface-muted px-1">POST /partner/v1/booking-sessions</code> from your
+              server; Slotwise stores them on the appointment when the customer confirms.
+            </p>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
+              <li>
+                <code className="rounded bg-surface-muted px-1">meetingLink</code> — URL, max 500 chars (e.g. Google
+                Meet)
+              </li>
+              <li>
+                <code className="rounded bg-surface-muted px-1">meetingType</code> — free text, max 120 chars (e.g.{' '}
+                Team meeting)
+              </li>
+            </ul>
+            <p className="mt-2">
+              Returned in <code className="rounded bg-surface-muted px-1">appointment.booked</code> webhook{' '}
+              <code className="rounded bg-surface-muted px-1">data</code> and{' '}
+              <code className="rounded bg-surface-muted px-1">GET /partner/v1/appointments/:id</code>.
+            </p>
+          </Expandable>
           <Expandable title="Supplementary webhook events">
             <ul className="list-disc space-y-1 pl-5">
               <li>
@@ -378,6 +414,40 @@ function isValidWebhook(rawBody, signature, secret) {
               </li>
             </ul>
             <p>Payload structure and signature verification are identical to the primary booking event.</p>
+          </Expandable>
+          <Expandable title="Conversational booking (AI SDR)">
+            <p className="mb-2">
+              For chat agents that book without sending a link, use availability + create appointment.
+              Keep <code className="rounded bg-surface-muted px-1">POST /partner/v1/booking-sessions</code> when
+              the lead only wants a booking link.
+            </p>
+            <CodeBlock title="GET /partner/v1/availability">{`GET ${apiBase}/partner/v1/availability?providerId=...&serviceId=...&from=2026-07-25T00:00:00+04:00&to=2026-07-26T00:00:00+04:00&timezone=Asia/Dubai
+${authHeaders}`}</CodeBlock>
+            <CodeBlock title="POST /partner/v1/appointments">{`POST ${apiBase}/partner/v1/appointments
+${authHeaders}
+
+{
+  "providerId": "uuid",
+  "serviceId": "uuid",
+  "start": "2026-07-25T10:00:00+04:00",
+  "timezone": "Asia/Dubai",
+  "customerName": "Asad Shah",
+  "customerEmail": "asad@example.com",
+  "customerPhone": "+971501234567",
+  "ref": "lr:lead:123:deal:456",
+  "source": "leadsreach",
+  "leadLabel": "Asad Shah · Acme",
+  "campaign": "Outbound July",
+  "notes": "Booked via AI SDR chat"
+}`}</CodeBlock>
+            <p className="mt-2 text-xs">
+              Optional helper:{' '}
+              <code className="rounded bg-surface-muted px-1">
+                GET /partner/v1/providers/:providerId/services/:serviceId/next-slots?limit=5
+              </code>
+              . Create appointment fires <code className="rounded bg-surface-muted px-1">appointment.booked</code>{' '}
+              like UI bookings (409 if slot taken).
+            </p>
           </Expandable>
           <Expandable title="Appointment retrieval endpoint">
             <CodeBlock>{`GET ${apiBase}/partner/v1/appointments/:appointmentId

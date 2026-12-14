@@ -1,6 +1,6 @@
 'use client';
 
-import { Clock, MapPin, User } from 'lucide-react';
+import { Clock, MapPin, Tag, User, Video } from 'lucide-react';
 import { Label } from '@/components/ui/Label';
 import {
   Select,
@@ -21,6 +21,8 @@ export function PartnerEventMeta({
   customerTimezone,
   onCustomerTimezoneChange,
   leadLabel,
+  meetingLink,
+  meetingType,
   selectedTimeLabel,
   accentColor,
   lockToLocationTimezone = false,
@@ -33,6 +35,8 @@ export function PartnerEventMeta({
   customerTimezone: string;
   onCustomerTimezoneChange?: (tz: string) => void;
   leadLabel?: string | null;
+  meetingLink?: string | null;
+  meetingType?: string | null;
   selectedTimeLabel?: string;
   accentColor: string;
   /** Partner booking: always show office times; avoid timezone mismatch. */
@@ -69,6 +73,28 @@ export function PartnerEventMeta({
       {leadLabel ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">
           <span className="font-medium text-slate-700 dark:text-slate-200">{leadLabel}</span>
+        </p>
+      ) : null}
+
+      {meetingType?.trim() ? (
+        <p className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+          <Tag className="h-4 w-4 shrink-0 opacity-60" aria-hidden />
+          <span>{meetingType.trim()}</span>
+        </p>
+      ) : null}
+
+      {meetingLink?.trim() ? (
+        <p className="flex items-start gap-2 text-sm text-slate-600 dark:text-slate-300">
+          <Video className="mt-0.5 h-4 w-4 shrink-0 opacity-60" aria-hidden />
+          <a
+            href={meetingLink.trim()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="break-all hover:underline"
+            style={{ color: accentColor }}
+          >
+            {meetingLink.trim()}
+          </a>
         </p>
       ) : null}
 

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { CalendarDays, Clock, LogOut, Moon, PlugZap, Settings, Sun } from 'lucide-react';
+import { CalendarDays, Clock, LogOut, Moon, BarChart3, PlugZap, Settings, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { Logo } from '@/components/Logo';
 import { InitialsAvatar } from '@/components/shared/InitialsAvatar';
@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 const navItems = [
   { href: '/provider/dashboard', label: 'Dashboard', icon: CalendarDays },
   { href: '/provider/schedule', label: 'My schedule', icon: Clock },
+  { href: '/provider/reports', label: 'Reports', icon: BarChart3 },
   { href: '/provider/integrations', label: 'Integrations', icon: PlugZap },
 ];
 
@@ -133,7 +134,7 @@ export function ProviderLayout({
         </div>
       </aside>
 
-      <nav className="fixed bottom-2 left-2 right-2 z-40 grid grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-white/95 p-1 shadow-xl backdrop-blur lg:hidden dark:border-slate-700/80 dark:bg-slate-950/95">
+      <nav className="fixed bottom-2 left-2 right-2 z-40 grid grid-cols-4 gap-1 rounded-2xl border border-slate-200 bg-white/95 p-1 shadow-xl backdrop-blur lg:hidden dark:border-slate-700/80 dark:bg-slate-950/95">
         {navItems.map(({ href, label, icon: Icon }) => {
           const active = pathname === href || pathname?.startsWith(`${href}/`);
           return (

@@ -41,6 +41,16 @@ describe('appointment-webhook-payload', () => {
     expect(data.ref).toBe('lead_42_deal_9');
   });
 
+  it('includes meeting link and type when set', () => {
+    const data = buildAppointmentWebhookPayload({
+      ...baseAppt,
+      meetingLink: 'https://meet.google.com/abc-defg-hij',
+      meetingType: 'Team meeting',
+    });
+    expect(data.meetingLink).toBe('https://meet.google.com/abc-defg-hij');
+    expect(data.meetingType).toBe('Team meeting');
+  });
+
   it('parses ref from metadata', () => {
     expect(refFromAppointmentMetadata(baseAppt.metadata)).toBe('lead_42_deal_9');
   });

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { safeHref } from '@/lib/safe-url';
 
 export function PartnerBookingFooter({
   returnUrl,
@@ -11,6 +12,7 @@ export function PartnerBookingFooter({
   returnUrl?: string | null;
   className?: string;
 }) {
+  const href = safeHref(returnUrl);
   return (
     <footer
       className={cn(
@@ -21,9 +23,9 @@ export function PartnerBookingFooter({
       <span>
         Powered by <span className="font-medium text-slate-600 dark:text-slate-300">Slotwise</span>
       </span>
-      {returnUrl ? (
+      {href ? (
         <Link
-          href={returnUrl}
+          href={href}
           className="inline-flex items-center gap-1 font-medium text-slate-600 transition hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />

@@ -2,6 +2,7 @@
 
 import type { ComponentType } from 'react';
 import Link from 'next/link';
+import Script from 'next/script';
 import { useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
@@ -712,6 +713,11 @@ export default function HomePage() {
           </div>
         </section>
       </div>
+      <Script
+        src="http://localhost:3000/widget/embed.js"
+        data-widget-key="wk_a5e392b88f727605220060e144c7a0f1"
+        strategy="afterInteractive"
+      />
     </PageTransition>
   );
 }

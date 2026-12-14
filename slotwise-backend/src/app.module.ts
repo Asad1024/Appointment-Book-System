@@ -1,7 +1,5 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { existsSync } from 'fs';
-import { join } from 'path';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
@@ -29,14 +27,12 @@ import { PlatformModule } from './platform/platform.module';
 import { AiModule } from './ai/ai.module';
 import { CsrfMiddleware } from './auth/csrf.middleware';
 import { GlobalHttpExceptionFilter } from './common/http-exception.filter';
+import { loadEnvFiles } from './common/load-env';
 
 const syncNotifications = process.env.USE_SYNC_NOTIFICATIONS === 'true';
 
-// apps/api/.env first, then repo root — later files override (root wins for shared keys)
-const envFiles = [
-  join(process.cwd(), '.env'),
-  join(process.cwd(), '..', '..', '.env'),
-].filter(existsSync);
+// Ensure .env is present even when AppModule is imported outside main bootstrap
+const envFiles = loadEnvFiles();
 
 const infrastructureImports = [
   ConfigModule.forRoot({

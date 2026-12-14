@@ -7,6 +7,9 @@ export {
   reminder1hEmail,
   rescheduledEmail,
   cancelledEmail,
+  formatMeetingDetailsHtml,
+  formatMeetingDetailsPlain,
+  formatMeetingDetailsPlainWhatsApp,
   type AppointmentEmailData,
 } from './appointment-emails';
 export {

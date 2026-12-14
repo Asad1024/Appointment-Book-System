@@ -55,4 +55,14 @@ export class CreatePartnerBookingSessionDto {
   @IsString()
   @MaxLength(200)
   leadLabel?: string;
+
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  @MaxLength(500)
+  meetingLink?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  meetingType?: string;
 }

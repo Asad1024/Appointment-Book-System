@@ -17,6 +17,9 @@ import {
 import {
   appointmentEmail,
   providerAppointmentEmail,
+  formatMeetingDetailsHtml,
+  formatMeetingDetailsPlain,
+  formatMeetingDetailsPlainWhatsApp,
   type AppointmentEmailData,
 } from './templates';
 import { appointmentWhatsAppMessage } from './templates/appointment-whatsapp';
@@ -24,6 +27,8 @@ import { providerAppointmentWhatsAppMessage } from './templates/provider-appoint
 import {
   formatAppointmentWhenHtml,
   formatAppointmentWhenPlain,
+  resolveCustomerViewerTimezone,
+  resolveStaffViewerTimezone,
 } from './templates/format-appointment-when';
 import { emailLayout } from './templates/layout';
 import {
@@ -90,14 +95,33 @@ export class NotificationSenderService {
       ics_download_url: data.icsDownloadUrl ?? '',
       admin_appointment_url: data.adminAppointmentUrl ?? '',
       reminder_label: reminder,
+      meeting_type: data.meetingType?.trim() ?? '',
+      meeting_link: data.meetingLink?.trim() ?? '',
+      meeting_details_plain: formatMeetingDetailsPlain(data).join('\n'),
+      meeting_details_plain_whatsapp: formatMeetingDetailsPlainWhatsApp(data).join('\n'),
+      meeting_details_html: formatMeetingDetailsHtml(data),
     };
 
     const htmlTokens: Record<string, string> = {};
     for (const [key, value] of Object.entries(plainTokens)) {
-      htmlTokens[key] = key === 'appointment_when_html' ? value : this.escapeHtml(value);
+      htmlTokens[key] =
+        key === 'appointment_when_html' || key === 'meeting_details_html'
+          ? value
+          : this.escapeHtml(value);
     }
 
     return { plain: plainTokens, html: htmlTokens };
+  }
+
+  private withViewerTimezone(
+    data: AppointmentEmailData,
+    audience: 'customer' | 'provider',
+  ): AppointmentEmailData {
+    const viewerTimezone =
+      audience === 'provider'
+        ? resolveStaffViewerTimezone(data)
+        : resolveCustomerViewerTimezone(data);
+    return { ...data, viewerTimezone };
   }
 
   private renderCustomEmail(
@@ -172,6 +196,7 @@ export class NotificationSenderService {
       customerName: appt.customer.name,
       customerEmail: appt.customer.email,
       customerPhone: appt.customer.phone,
+      providerPhone: appt.provider.phone,
       serviceName: appt.service.name,
       providerName: appt.provider.name,
       locationName: appt.location.name,
@@ -183,11 +208,24 @@ export class NotificationSenderService {
       googleCalendarUrl,
       icsDownloadUrl,
       adminAppointmentUrl,
+      meetingLink: appt.meetingLink,
+      meetingType: appt.meetingType,
     };
+    const customerData = this.withViewerTimezone(data, 'customer');
+    const providerData = this.withViewerTimezone(data, 'provider');
     const templateEvent = mapNotificationTypeToTemplateEvent(type);
-    const templateTokens = this.buildTemplateTokens(data, type, reminderMinutesBefore);
+    const customerTokens = this.buildTemplateTokens(
+      customerData,
+      type,
+      reminderMinutesBefore,
+    );
+    const providerTokens = this.buildTemplateTokens(
+      providerData,
+      type,
+      reminderMinutesBefore,
+    );
 
-    let customerMail = appointmentEmail(type, data, reminderOpts);
+    let customerMail = appointmentEmail(type, customerData, reminderOpts);
     if (templateEvent) {
       const activeCustomerEmailTemplate = await this.notificationTemplates.findActiveTemplate(
         appt.organizationId,
@@ -199,7 +237,7 @@ export class NotificationSenderService {
         customerMail = this.renderCustomEmail(
           activeCustomerEmailTemplate.subject,
           activeCustomerEmailTemplate.body,
-          templateTokens,
+          customerTokens,
         );
       }
     }
@@ -210,11 +248,12 @@ export class NotificationSenderService {
       appt.customer.email,
       customerMail.subject,
       customerMail.html,
+      appt.organizationId,
     );
 
     const customerPhone = appt.customer.phone?.trim();
     if (customerPhone) {
-      let waText = appointmentWhatsAppMessage(type, data, reminderOpts);
+      let waText = appointmentWhatsAppMessage(type, customerData, reminderOpts);
       if (templateEvent) {
         const activeCustomerWhatsappTemplate = await this.notificationTemplates.findActiveTemplate(
           appt.organizationId,
@@ -223,10 +262,16 @@ export class NotificationSenderService {
           templateEvent,
         );
         if (activeCustomerWhatsappTemplate) {
-          waText = this.renderCustomText(activeCustomerWhatsappTemplate.body, templateTokens);
+          waText = this.renderCustomText(activeCustomerWhatsappTemplate.body, customerTokens);
         }
       }
-      await this.deliverWhatsApp(appointmentId, logType, customerPhone, waText);
+      await this.deliverWhatsApp(
+        appointmentId,
+        logType,
+        customerPhone,
+        waText,
+        appt.organizationId,
+      );
     } else {
       this.logger.warn(`No customer phone for appointment ${appointmentId}; skipped WhatsApp`);
     }
@@ -238,7 +283,7 @@ export class NotificationSenderService {
           `Provider email matches customer for ${appointmentId}; skipped provider email`,
         );
       } else {
-        let providerMail = providerAppointmentEmail(type, data, reminderOpts);
+        let providerMail = providerAppointmentEmail(type, providerData, reminderOpts);
         if (templateEvent) {
           const activeProviderEmailTemplate = await this.notificationTemplates.findActiveTemplate(
             appt.organizationId,
@@ -250,7 +295,7 @@ export class NotificationSenderService {
             providerMail = this.renderCustomEmail(
               activeProviderEmailTemplate.subject,
               activeProviderEmailTemplate.body,
-              templateTokens,
+              providerTokens,
             );
           }
         }
@@ -260,6 +305,7 @@ export class NotificationSenderService {
           providerEmail,
           providerMail.subject,
           providerMail.html,
+          appt.organizationId,
         );
       }
     } else {
@@ -274,10 +320,14 @@ export class NotificationSenderService {
       const providerDigits = providerPhone.replace(/\D/g, '');
       if (customerDigits && customerDigits === providerDigits) {
         this.logger.debug(
-          `Provider phone matches customer for ${appointmentId}; skipped provider WhatsApp`,
+          `Provider phone matches customer for appointment ${appointmentId}; skipped provider WhatsApp`,
         );
       } else {
-        let providerWaText = providerAppointmentWhatsAppMessage(type, data, reminderOpts);
+        let providerWaText = providerAppointmentWhatsAppMessage(
+          type,
+          providerData,
+          reminderOpts,
+        );
         if (templateEvent) {
           const activeProviderWhatsappTemplate = await this.notificationTemplates.findActiveTemplate(
             appt.organizationId,
@@ -288,7 +338,7 @@ export class NotificationSenderService {
           if (activeProviderWhatsappTemplate) {
             providerWaText = this.renderCustomText(
               activeProviderWhatsappTemplate.body,
-              templateTokens,
+              providerTokens,
             );
           }
         }
@@ -297,6 +347,7 @@ export class NotificationSenderService {
           `${logType}:provider`,
           providerPhone,
           providerWaText,
+          appt.organizationId,
         );
       }
     } else {
@@ -312,6 +363,7 @@ export class NotificationSenderService {
     recipient: string,
     subject: string,
     html: string,
+    organizationId: string,
   ): Promise<void> {
     let logId: string | null = null;
     try {
@@ -331,7 +383,7 @@ export class NotificationSenderService {
     }
 
     try {
-      await this.email.send(recipient, subject, html);
+      await this.email.send(recipient, subject, html, { organizationId });
       if (logId) {
         await this.prisma.notificationLog.update({
           where: { id: logId },
@@ -357,6 +409,7 @@ export class NotificationSenderService {
     type: string,
     phone: string,
     text: string,
+    organizationId: string,
   ): Promise<void> {
     let logId: string | null = null;
     try {
@@ -376,7 +429,19 @@ export class NotificationSenderService {
     }
 
     try {
-      await this.whatsapp.send(phone, text);
+      const result = await this.whatsapp.send(phone, text, organizationId);
+      if (result === 'skipped') {
+        if (logId) {
+          await this.prisma.notificationLog.update({
+            where: { id: logId },
+            data: {
+              status: NotificationStatus.FAILED,
+              errorMessage: 'WhatsApp not connected for this organization',
+            },
+          });
+        }
+        return;
+      }
       if (logId) {
         await this.prisma.notificationLog.update({
           where: { id: logId },

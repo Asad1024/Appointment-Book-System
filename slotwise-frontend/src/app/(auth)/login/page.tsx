@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
-import { api, ensureCsrf, type AuthUser } from '@/lib/api';
+import { api, ensureCsrf, syncWebSession, type AuthUser } from '@/lib/api';
 import { resolvePostLoginPath } from '@/lib/auth-redirect';
 import { loginSchema, type LoginForm } from '@/lib/auth-schemas';
 import { AuthShell } from '@/components/shells/AuthShell';
@@ -24,13 +24,21 @@ import {
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
 import { buildGoogleAuthStartUrl } from '@/lib/google-auth';
 
-const DEV_SUPER_ADMIN_EMAIL =
-  process.env.NEXT_PUBLIC_DEV_SUPER_ADMIN_EMAIL ?? 'admin@sparkai.com';
-const DEV_SUPER_ADMIN_PASSWORD =
-  process.env.NEXT_PUBLIC_DEV_SUPER_ADMIN_PASSWORD ?? 'xyz200099!';
+// Quick-login buttons only appear when these are configured. Anything in a
+// NEXT_PUBLIC_ variable ships to every browser, so only use throwaway demo
+// accounts here, never a real admin. There are deliberately no fallbacks.
+const DEV_SUPER_ADMIN_EMAIL = process.env.NEXT_PUBLIC_DEV_SUPER_ADMIN_EMAIL?.trim() ?? '';
+const DEV_SUPER_ADMIN_PASSWORD = process.env.NEXT_PUBLIC_DEV_SUPER_ADMIN_PASSWORD ?? '';
 const showDevAdminLogin =
-  process.env.NODE_ENV === 'development' ||
-  process.env.NEXT_PUBLIC_DEV_ADMIN_LOGIN === 'true';
+  process.env.NODE_ENV === 'development' &&
+  Boolean(DEV_SUPER_ADMIN_EMAIL && DEV_SUPER_ADMIN_PASSWORD);
+
+const DEMO_ADMIN_EMAIL = process.env.NEXT_PUBLIC_DEMO_ADMIN_EMAIL?.trim() ?? '';
+const DEMO_ADMIN_PASSWORD = process.env.NEXT_PUBLIC_DEMO_ADMIN_PASSWORD ?? '';
+const DEMO_STAFF_EMAIL = process.env.NEXT_PUBLIC_DEMO_STAFF_EMAIL?.trim() ?? '';
+const DEMO_STAFF_PASSWORD = process.env.NEXT_PUBLIC_DEMO_STAFF_PASSWORD ?? '';
+const hasDemoAdmin = Boolean(DEMO_ADMIN_EMAIL && DEMO_ADMIN_PASSWORD);
+const hasDemoStaff = Boolean(DEMO_STAFF_EMAIL && DEMO_STAFF_PASSWORD);
 const GOOGLE_ERROR_TOAST_ID = 'google-auth-login-error';
 
 type LoginRole = 'customer' | 'provider' | 'admin' | 'super_admin';
@@ -149,6 +157,9 @@ function LoginPageContent() {
     formState: { errors, isSubmitting },
   } = useForm<LoginForm>({ resolver: zodResolver(loginSchema) });
   const [devSuperLoading, setDevSuperLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
+  const anyLoading = isSubmitting || devSuperLoading || demoLoading;
+  const showDemoLogin = (role === 'admin' && hasDemoAdmin) || (role === 'provider' && hasDemoStaff);
 
   useEffect(() => {
     if (googleError === 'error') {
@@ -158,13 +169,16 @@ function LoginPageContent() {
 
   async function performLogin(values: LoginForm, expectedRole: LoginRole = role) {
     await ensureCsrf();
-    const data = await api<{ user: AuthUser }>('/auth/login', {
+    const data = await api<{ user: AuthUser; webGateTicket?: string }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({
         ...values,
         expectedRole,
       }),
     });
+    // Must succeed before navigating: /admin, /provider and /platform pages are
+    // gated on this cookie, and without it middleware sends you back here.
+    await syncWebSession({ ...data.user, webGateTicket: data.webGateTicket });
     toast.success('Welcome back!');
     router.replace(resolvePostLoginPath(data.user.role, next));
     router.refresh();
@@ -189,6 +203,24 @@ function LoginPageContent() {
       toast.error(err instanceof Error ? err.message : 'Super admin login failed');
     } finally {
       setDevSuperLoading(false);
+    }
+  }
+
+  async function onDemoLogin() {
+    setDemoLoading(true);
+    try {
+      if (role === 'provider') {
+        await performLogin(
+          { email: DEMO_STAFF_EMAIL, password: DEMO_STAFF_PASSWORD },
+          'provider',
+        );
+      } else {
+        await performLogin({ email: DEMO_ADMIN_EMAIL, password: DEMO_ADMIN_PASSWORD }, 'admin');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Demo login failed');
+    } finally {
+      setDemoLoading(false);
     }
   }
 
@@ -249,27 +281,39 @@ function LoginPageContent() {
             Forgot password?
           </Link>
         </div>
-        {showDevAdminLogin && !isCustomerFlow && !isProviderFlow ? (
+        {showDemoLogin ? (
           <div className="grid grid-cols-2 gap-3">
-            <Button type="submit" className="w-full" loading={isSubmitting}>
+            <Button type="submit" className="w-full" loading={isSubmitting} disabled={anyLoading}>
               Sign in
             </Button>
             <Button
               type="button"
               variant="outline"
-              className="w-full text-xs"
-              loading={devSuperLoading}
-              disabled={isSubmitting}
-              onClick={() => void onDevSuperAdminLogin()}
+              className="w-full"
+              loading={demoLoading}
+              disabled={anyLoading}
+              onClick={() => void onDemoLogin()}
             >
-              Super Admin
+              Demo login
             </Button>
           </div>
         ) : (
-          <Button type="submit" className="w-full" loading={isSubmitting}>
+          <Button type="submit" className="w-full" loading={isSubmitting} disabled={anyLoading}>
             Sign in
           </Button>
         )}
+        {showDevAdminLogin && !isCustomerFlow && !isProviderFlow ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full text-xs"
+            loading={devSuperLoading}
+            disabled={anyLoading}
+            onClick={() => void onDevSuperAdminLogin()}
+          >
+            Super Admin
+          </Button>
+        ) : null}
         <div className="relative">
           <div className="absolute inset-0 flex items-center">
             <span className="w-full border-t border-slate-200 dark:border-slate-700" />
@@ -281,7 +325,7 @@ function LoginPageContent() {
         <GoogleAuthButton
           label="Continue with Google"
           href={googleHref}
-          disabled={isSubmitting || devSuperLoading}
+          disabled={anyLoading}
         />
       </form>
       {role === 'admin' ? (

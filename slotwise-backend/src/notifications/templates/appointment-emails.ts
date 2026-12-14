@@ -6,6 +6,8 @@ export interface AppointmentEmailData {
   customerName: string;
   customerEmail?: string;
   customerPhone?: string | null;
+  /** Staff/provider phone — used to localize staff notification times. */
+  providerPhone?: string | null;
   serviceName: string;
   providerName: string;
   locationName?: string;
@@ -13,10 +15,14 @@ export interface AppointmentEmailData {
   endUtc: string;
   timezone: string;
   customerTimezone?: string | null;
+  /** Recipient-local zone for this message (customer or staff). */
+  viewerTimezone?: string | null;
   manageUrl: string;
   googleCalendarUrl: string;
   icsDownloadUrl: string;
   adminAppointmentUrl?: string;
+  meetingLink?: string | null;
+  meetingType?: string | null;
 }
 
 const SUBJECTS: Record<string, string> = {
@@ -43,6 +49,43 @@ const INTROS: Record<string, string> = {
   [NotificationType.RESCHEDULED]: 'Your appointment time has been updated.',
   [NotificationType.CANCELLED]: 'Your appointment has been cancelled as requested.',
 };
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** Plain lines for email/WhatsApp when meeting info is set. */
+export function formatMeetingDetailsPlain(data: AppointmentEmailData): string[] {
+  const lines: string[] = [];
+  if (data.meetingType?.trim()) lines.push(`Meeting type: ${data.meetingType.trim()}`);
+  if (data.meetingLink?.trim()) lines.push(`Meeting link: ${data.meetingLink.trim()}`);
+  return lines;
+}
+
+export function formatMeetingDetailsPlainWhatsApp(data: AppointmentEmailData): string[] {
+  const lines: string[] = [];
+  if (data.meetingType?.trim()) lines.push(`*Meeting type:* ${data.meetingType.trim()}`);
+  if (data.meetingLink?.trim()) lines.push(`*Meeting link:* ${data.meetingLink.trim()}`);
+  return lines;
+}
+
+export function formatMeetingDetailsHtml(data: AppointmentEmailData): string {
+  const parts: string[] = [];
+  if (data.meetingType?.trim()) {
+    parts.push(`Meeting type: ${escapeHtml(data.meetingType.trim())}`);
+  }
+  if (data.meetingLink?.trim()) {
+    const url = data.meetingLink.trim();
+    parts.push(
+      `Meeting link: <a href="${escapeHtml(url)}" style="color:#4f46e5;word-break:break-all;">${escapeHtml(url)}</a>`,
+    );
+  }
+  return parts.join('<br />');
+}
 
 function formatWhen(data: AppointmentEmailData): string {
   return formatAppointmentWhenHtml(data);
@@ -84,12 +127,20 @@ export function appointmentEmail(
 ): { subject: string; html: string } {
   const { subject, heading, intro } = resolveCopy(type, opts?.reminderMinutesBefore);
 
+  const meetingHtml = formatMeetingDetailsHtml(data);
+
   const body = [
     emailHeading(heading),
     emailParagraph(`Hi ${data.customerName},`),
     emailParagraph(intro),
     emailParagraph(
-      `<strong>${data.serviceName}</strong> with ${data.providerName}<br />When: ${formatWhen(data)}`,
+      [
+        `<strong>${data.serviceName}</strong> with ${data.providerName}`,
+        `When: ${formatWhen(data)}`,
+        meetingHtml,
+      ]
+        .filter(Boolean)
+        .join('<br />'),
     ),
     type !== NotificationType.CANCELLED ? emailCalendarLinks(data.googleCalendarUrl, data.icsDownloadUrl) : '',
     type !== NotificationType.CANCELLED
@@ -181,6 +232,8 @@ export function providerAppointmentEmail(
     .filter(Boolean)
     .join('<br />');
 
+  const meetingHtml = formatMeetingDetailsHtml(data);
+
   const body = [
     emailHeading(heading),
     emailParagraph(`Hi ${data.providerName},`),
@@ -192,6 +245,7 @@ export function providerAppointmentEmail(
         `Customer: ${data.customerName}`,
         customerContact,
         `When: ${formatWhen(data)}`,
+        meetingHtml,
       ]
         .filter(Boolean)
         .join('<br />'),

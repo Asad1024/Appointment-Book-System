@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, ensureCsrf } from '@/lib/api';
+import { api, ensureCsrf, syncWebSession } from '@/lib/api';
 import { resolvePostLoginPath } from '@/lib/auth-redirect';
 import { resolveCustomerLandingPath, resolveCustomerPath, withTenantPath } from '@/lib/resolve-org-slug';
 import { AuthShell } from '@/components/shells/AuthShell';
@@ -20,7 +20,8 @@ const RESEND_COOLDOWN_SECONDS = 60;
 type VerifyStatus = 'loading' | 'success' | 'error' | 'pending';
 type VerificationResponse = {
   message?: string;
-  user?: { role: string; organizationSlug?: string | null };
+  user?: { id?: string; role: string; organizationSlug?: string | null };
+  webGateTicket?: string;
   alreadyVerified?: boolean;
 };
 
@@ -123,7 +124,7 @@ function VerifyContent() {
     }
 
     verifyEmailOnce(params)
-      .then((res) => {
+      .then(async (res) => {
         if (attempt !== verifyAttempt.current) return;
         setStatus('success');
         const isAlreadyVerified = res.alreadyVerified === true;
@@ -138,6 +139,14 @@ function VerifyContent() {
             ? 'Email already verified. You can sign in now.'
             : 'Email verified. You are now signed in.',
         );
+        if (res.user?.role) {
+          try {
+            await syncWebSession({ ...res.user, webGateTicket: res.webGateTicket });
+          } catch (err) {
+            // Best-effort: staff pages re-sync via /auth/me after navigation.
+            console.warn(err instanceof Error ? err.message : err);
+          }
+        }
         const destination =
           res.user?.role === 'customer'
             ? resolveCustomerPath(search, '/account', res.user.organizationSlug ?? orgHint)

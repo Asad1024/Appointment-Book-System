@@ -19,6 +19,8 @@ export function getPostLoginPath(role: string): string {
 /** Only allow same-origin relative paths (no open redirects). */
 export function sanitizeNextPath(next: string | null | undefined): string | null {
   if (!next || !next.startsWith('/') || next.startsWith('//')) return null;
+  // Browsers treat "\" like "/", so "/\evil.com" leaves the site.
+  if (/[\\\u0000-\u001f\u007f]/.test(next)) return null;
   return next;
 }
 

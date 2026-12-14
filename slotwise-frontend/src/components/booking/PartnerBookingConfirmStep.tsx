@@ -1,8 +1,9 @@
 'use client';
 
+import { safeHref } from '@/lib/safe-url';
 import { addMinutes } from 'date-fns';
 import { formatInTimeZone } from 'date-fns-tz';
-import { Calendar, Clock, Globe, MapPin, User } from 'lucide-react';
+import { Calendar, Clock, Globe, MapPin, Tag, User, Video } from 'lucide-react';
 import { Controller, type UseFormReturn } from 'react-hook-form';
 import type { BookingDetailsFormValues } from '@/lib/booking-details-schema';
 import type { BookingIntakeField } from '@/lib/booking-intake';
@@ -44,11 +45,15 @@ export function PartnerBookingConfirmStep({
   loading,
   onBack,
   onConfirm,
+  meetingLink,
+  meetingType,
 }: {
   ctx: ConfirmContext;
   startUtc: string;
   customerTimezone: string;
   leadLabel?: string | null;
+  meetingLink?: string | null;
+  meetingType?: string | null;
   primaryColor: string;
   form: UseFormReturn<BookingDetailsFormValues>;
   intakeAnswers: Record<string, string>;
@@ -105,6 +110,26 @@ export function PartnerBookingConfirmStep({
             <MapPin className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
             <span>{ctx.location.name}</span>
           </li>
+          {meetingType?.trim() ? (
+            <li className="flex items-center gap-3">
+              <Tag className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+              <span>{meetingType.trim()}</span>
+            </li>
+          ) : null}
+          {meetingLink?.trim() ? (
+            <li className="flex items-start gap-3">
+              <Video className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+              <a
+                href={safeHref(meetingLink) ?? undefined}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="break-all text-sm hover:underline"
+                style={{ color: primaryColor }}
+              >
+                {meetingLink.trim()}
+              </a>
+            </li>
+          ) : null}
           <li className="flex items-center gap-3">
             <Globe className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
             <span>{customerTimezone.replace(/_/g, ' ')}</span>

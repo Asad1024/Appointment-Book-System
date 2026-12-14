@@ -50,7 +50,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: 'Appointment confirmed',
       body:
-        'Hi {{customer_name}},\n\nYour appointment is confirmed.\nService: {{service_name}}\nProvider: {{provider_name}}\nWhen: {{appointment_when_html}}\n\nManage: {{manage_url}}',
+        'Hi {{customer_name}},\n\nYour appointment is confirmed.\nService: {{service_name}}\nProvider: {{provider_name}}\nWhen: {{appointment_when_html}}\n{{meeting_details_html}}\n\nManage: {{manage_url}}',
     },
   }),
   definition({
@@ -63,7 +63,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: 'Reminder: appointment {{reminder_label}}',
       body:
-        'Hi {{customer_name}},\n\nThis is a reminder for your appointment ({{reminder_label}}).\nService: {{service_name}}\nProvider: {{provider_name}}\nWhen: {{appointment_when_html}}\n\nManage: {{manage_url}}',
+        'Hi {{customer_name}},\n\nThis is a reminder for your appointment ({{reminder_label}}).\nService: {{service_name}}\nProvider: {{provider_name}}\nWhen: {{appointment_when_html}}\n{{meeting_details_html}}\n\nManage: {{manage_url}}',
     },
   }),
   definition({
@@ -76,7 +76,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: 'Appointment rescheduled',
       body:
-        'Hi {{customer_name}},\n\nYour appointment was rescheduled.\nService: {{service_name}}\nProvider: {{provider_name}}\nWhen: {{appointment_when_html}}\n\nManage: {{manage_url}}',
+        'Hi {{customer_name}},\n\nYour appointment was rescheduled.\nService: {{service_name}}\nProvider: {{provider_name}}\nWhen: {{appointment_when_html}}\n{{meeting_details_html}}\n\nManage: {{manage_url}}',
     },
   }),
   definition({
@@ -102,7 +102,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: 'New appointment booked',
       body:
-        'Hi {{provider_name}},\n\nA new booking was added to your calendar.\nCustomer: {{customer_name}}\nService: {{service_name}}\nWhen: {{appointment_when_html}}\n\nView in dashboard: {{admin_appointment_url}}',
+        'Hi {{provider_name}},\n\nA new booking was added to your calendar.\nCustomer: {{customer_name}}\nService: {{service_name}}\nWhen: {{appointment_when_html}}\n{{meeting_details_html}}\n\nView in dashboard: {{admin_appointment_url}}',
     },
   }),
   definition({
@@ -115,7 +115,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: 'Reminder: appointment {{reminder_label}}',
       body:
-        'Hi {{provider_name}},\n\nReminder for your appointment ({{reminder_label}}).\nCustomer: {{customer_name}}\nService: {{service_name}}\nWhen: {{appointment_when_html}}\n\nView in dashboard: {{admin_appointment_url}}',
+        'Hi {{provider_name}},\n\nReminder for your appointment ({{reminder_label}}).\nCustomer: {{customer_name}}\nService: {{service_name}}\nWhen: {{appointment_when_html}}\n{{meeting_details_html}}\n\nView in dashboard: {{admin_appointment_url}}',
     },
   }),
   definition({
@@ -128,7 +128,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: 'Appointment rescheduled',
       body:
-        'Hi {{provider_name}},\n\nAn appointment on your calendar was rescheduled.\nCustomer: {{customer_name}}\nService: {{service_name}}\nWhen: {{appointment_when_html}}\n\nView in dashboard: {{admin_appointment_url}}',
+        'Hi {{provider_name}},\n\nAn appointment on your calendar was rescheduled.\nCustomer: {{customer_name}}\nService: {{service_name}}\nWhen: {{appointment_when_html}}\n{{meeting_details_html}}\n\nView in dashboard: {{admin_appointment_url}}',
     },
   }),
   definition({
@@ -154,7 +154,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: null,
       body:
-        '*Booking confirmed*\n\nHi {{customer_name}},\nYour appointment has been successfully confirmed.\n\n*Service:* {{service_name}}\n*Provider:* {{provider_name}}\n*Location:* {{location_name}}\n*When:* {{appointment_when_plain}}\n\n*Manage booking*\n{{manage_url}}\n\n*Add to calendar*\n{{ics_download_url}}\n\nNeed help? Reply to this message.',
+        '*Booking confirmed*\n\nHi {{customer_name}},\nYour appointment has been successfully confirmed.\n\n*Service:* {{service_name}}\n*Provider:* {{provider_name}}\n*Location:* {{location_name}}\n*When:* {{appointment_when_plain}}\n{{meeting_details_plain_whatsapp}}\n\n*Manage booking*\n{{manage_url}}\n\n*Add to calendar*\n{{ics_download_url}}\n\nNeed help? Reply to this message.',
     },
   }),
   definition({
@@ -167,7 +167,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: null,
       body:
-        '*Appointment reminder ({{reminder_label}})*\n\nHi {{customer_name}},\nFriendly reminder: your appointment is {{reminder_label}}.\n\n*Service:* {{service_name}}\n*Provider:* {{provider_name}}\n*Location:* {{location_name}}\n*When:* {{appointment_when_plain}}\n\n*Manage booking*\n{{manage_url}}\n\n*Add to calendar*\n{{ics_download_url}}\n\nNeed help? Reply to this message.',
+        '*Appointment reminder ({{reminder_label}})*\n\nHi {{customer_name}},\nFriendly reminder: your appointment is {{reminder_label}}.\n\n*Service:* {{service_name}}\n*Provider:* {{provider_name}}\n*Location:* {{location_name}}\n*When:* {{appointment_when_plain}}\n{{meeting_details_plain_whatsapp}}\n\n*Manage booking*\n{{manage_url}}\n\n*Add to calendar*\n{{ics_download_url}}\n\nNeed help? Reply to this message.',
     },
   }),
   definition({
@@ -180,7 +180,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: null,
       body:
-        '*Appointment rescheduled*\n\nHi {{customer_name}},\nYour appointment details were updated.\n\n*Service:* {{service_name}}\n*Provider:* {{provider_name}}\n*Location:* {{location_name}}\n*When:* {{appointment_when_plain}}\n\n*Manage booking*\n{{manage_url}}\n\n*Add to calendar*\n{{ics_download_url}}\n\nNeed help? Reply to this message.',
+        '*Appointment rescheduled*\n\nHi {{customer_name}},\nYour appointment details were updated.\n\n*Service:* {{service_name}}\n*Provider:* {{provider_name}}\n*Location:* {{location_name}}\n*When:* {{appointment_when_plain}}\n{{meeting_details_plain_whatsapp}}\n\n*Manage booking*\n{{manage_url}}\n\n*Add to calendar*\n{{ics_download_url}}\n\nNeed help? Reply to this message.',
     },
   }),
   definition({
@@ -193,7 +193,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: null,
       body:
-        '*Appointment cancelled*\n\nHi {{customer_name}},\nYour appointment has been cancelled.\n\n*Service:* {{service_name}}\n*Provider:* {{provider_name}}\n*Location:* {{location_name}}\n*When:* {{appointment_when_plain}}\n\nIf this cancellation is unexpected, please contact support.',
+        '*Appointment cancelled*\n\nHi {{customer_name}},\nYour appointment has been cancelled.\n\n*Service:* {{service_name}}\n*Provider:* {{provider_name}}\n*Location:* {{location_name}}\n*When:* {{appointment_when_plain}}\n{{meeting_details_plain_whatsapp}}\n\nIf this cancellation is unexpected, please contact support.',
     },
   }),
   definition({
@@ -206,7 +206,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: null,
       body:
-        '*New appointment booked*\n\nHi {{provider_name}},\nA new appointment has been scheduled with you.\n\n*Service:* {{service_name}}\n*Customer:* {{customer_name}}\n*Email:* {{customer_email}}\n*Phone:* {{customer_phone}}\n*When:* {{appointment_when_plain}}\n\n*View in dashboard*\n{{admin_appointment_url}}',
+        '*New appointment booked*\n\nHi {{provider_name}},\nA new appointment has been scheduled with you.\n\n*Service:* {{service_name}}\n*Customer:* {{customer_name}}\n*Email:* {{customer_email}}\n*Phone:* {{customer_phone}}\n*When:* {{appointment_when_plain}}\n{{meeting_details_plain_whatsapp}}\n\n*View in dashboard*\n{{admin_appointment_url}}',
     },
   }),
   definition({
@@ -219,7 +219,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: null,
       body:
-        '*Appointment reminder ({{reminder_label}})*\n\nHi {{provider_name}},\nReminder about an appointment on your schedule.\n\n*Service:* {{service_name}}\n*Customer:* {{customer_name}}\n*When:* {{appointment_when_plain}}\n\n*View in dashboard*\n{{admin_appointment_url}}',
+        '*Appointment reminder ({{reminder_label}})*\n\nHi {{provider_name}},\nReminder about an appointment on your schedule.\n\n*Service:* {{service_name}}\n*Customer:* {{customer_name}}\n*When:* {{appointment_when_plain}}\n{{meeting_details_plain_whatsapp}}\n\n*View in dashboard*\n{{admin_appointment_url}}',
     },
   }),
   definition({
@@ -232,7 +232,7 @@ export const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     systemDefault: {
       subject: null,
       body:
-        '*Appointment rescheduled*\n\nHi {{provider_name}},\nAn appointment on your calendar was rescheduled.\n\n*Service:* {{service_name}}\n*Customer:* {{customer_name}}\n*When:* {{appointment_when_plain}}\n\n*View in dashboard*\n{{admin_appointment_url}}',
+        '*Appointment rescheduled*\n\nHi {{provider_name}},\nAn appointment on your calendar was rescheduled.\n\n*Service:* {{service_name}}\n*Customer:* {{customer_name}}\n*When:* {{appointment_when_plain}}\n{{meeting_details_plain_whatsapp}}\n\n*View in dashboard*\n{{admin_appointment_url}}',
     },
   }),
   definition({
@@ -283,6 +283,11 @@ export function supportedTemplateTokens(): string[] {
     '{{ics_download_url}}',
     '{{admin_appointment_url}}',
     '{{reminder_label}}',
+    '{{meeting_type}}',
+    '{{meeting_link}}',
+    '{{meeting_details_plain}}',
+    '{{meeting_details_plain_whatsapp}}',
+    '{{meeting_details_html}}',
   ];
 }
 

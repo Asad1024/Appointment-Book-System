@@ -225,9 +225,90 @@ export async function apiAuth<T>(path: string, options?: RequestInit): Promise<T
   return api<T>(path, options);
 }
 
+const STAFF_GATE_ROLES = new Set([
+  'org_admin',
+  'location_manager',
+  'provider',
+  'super_admin',
+]);
+
+/** Last gate state this tab established, so navigations don't re-sync each time. */
+let syncedGateKey: string | null = null;
+/** In-flight sync, shared when several components load the user at once. */
+let gateSyncInFlight: { key: string; promise: Promise<void> } | null = null;
+
+export type WebSessionSource = {
+  role: string;
+  id?: string;
+  /** Short-lived ticket from /auth/login or /auth/me (staff roles only). */
+  webGateTicket?: string;
+};
+
+/**
+ * Sync the signed web-origin gate cookie used by middleware for /admin,
+ * /provider and /platform (API JWT cookies stay on the API host). Throws when
+ * the gate cannot be set, so callers do not navigate into a redirect loop.
+ */
+export async function syncWebSession(source: WebSessionSource): Promise<void> {
+  if (!STAFF_GATE_ROLES.has(source.role)) {
+    if (syncedGateKey !== 'none') await clearWebSession();
+    syncedGateKey = 'none';
+    return;
+  }
+  const key = `${source.id ?? ''}:${source.role}`;
+  if (source.id && syncedGateKey === key) return;
+  if (source.id && gateSyncInFlight?.key === key) return gateSyncInFlight.promise;
+  const promise = establishWebSession(source, key);
+  gateSyncInFlight = { key, promise };
+  try {
+    await promise;
+  } finally {
+    if (gateSyncInFlight?.promise === promise) gateSyncInFlight = null;
+  }
+}
+
+async function establishWebSession(source: WebSessionSource, key: string): Promise<void> {
+  if (!source.webGateTicket) {
+    throw new Error('Sign-in did not return a web session ticket. Is the API up to date?');
+  }
+  let res: Response;
+  try {
+    res = await fetch('/api/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticket: source.webGateTicket }),
+      cache: 'no-store',
+    });
+  } catch (cause) {
+    throw new Error(
+      `Could not start your web session: ${cause instanceof Error ? cause.message : 'network error'}`,
+    );
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(
+      `Could not start your web session: ${body?.error ?? `status ${res.status}`}`,
+    );
+  }
+  syncedGateKey = source.id ? key : null;
+}
+
+export async function clearWebSession(): Promise<void> {
+  syncedGateKey = null;
+  try {
+    await fetch('/api/session', { method: 'DELETE' });
+  } catch {
+    /* ignore */
+  }
+}
+
 export async function logout() {
-  await api('/auth/logout', { method: 'POST' });
-  resetCsrfCache();
+  try {
+    await api('/auth/logout', { method: 'POST' });
+  } finally {
+    resetCsrfCache();
+    await clearWebSession();
+  }
 }
 
 export type ReminderPreferences = {
@@ -237,6 +318,8 @@ export type ReminderPreferences = {
 
 export type AuthUser = {
   id: string;
+  /** Present for staff roles; exchanged for the web gate cookie. */
+  webGateTicket?: string;
   email: string;
   name: string;
   role: string;
@@ -251,6 +334,22 @@ export type AuthUser = {
   reminderPreferences?: ReminderPreferences;
 };
 
-export async function fetchMe(): Promise<AuthUser> {
-  return apiAuth<AuthUser>('/auth/me', { cache: 'no-store' });
+/**
+ * Load the signed-in user and keep the web gate cookie in step. Pass
+ * `strictGate` right before navigating into a staff area, so a gate failure
+ * surfaces as an error instead of a bounce back to the login page.
+ */
+export async function fetchMe({ strictGate = false } = {}): Promise<AuthUser> {
+  const me = await apiAuth<AuthUser>('/auth/me', { cache: 'no-store' });
+  if (strictGate) {
+    await syncWebSession(me);
+    return me;
+  }
+  try {
+    await syncWebSession(me);
+  } catch (err) {
+    // Gate cookie is best-effort here; API auth remains the source of truth.
+    console.warn(err instanceof Error ? err.message : err);
+  }
+  return me;
 }

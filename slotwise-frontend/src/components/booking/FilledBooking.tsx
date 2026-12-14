@@ -1,5 +1,6 @@
 'use client';
 
+import { safeNavigableUrl } from '@/lib/safe-url';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Link from 'next/link';
@@ -64,7 +65,8 @@ import { withTenantPath } from '@/lib/resolve-org-slug';
 
 type Slot = { startUtc: string; endUtc: string; status?: 'available' | 'booked' };
 
-const BOOKING_PAYMENTS_ENABLED = false;
+const BOOKING_PAYMENTS_ENABLED =
+  process.env.NEXT_PUBLIC_BOOKING_PAYMENTS_ENABLED === 'true';
 
 const partnerStepMotion = {
   initial: { opacity: 0, x: 12 },
@@ -114,6 +116,8 @@ export type FilledBookingParams = {
   initialStartUtc?: string;
   partner?: boolean;
   leadLabel?: string;
+  meetingLink?: string;
+  meetingType?: string;
   embed?: boolean;
 };
 
@@ -471,12 +475,16 @@ export function FilledBooking({ params }: { params: FilledBookingParams }) {
               ? remindersEnabled && effectiveReminderMinutes.length > 0
               : false,
           reminderOffsetsMinutes: effectiveReminderMinutes,
+          meetingLink: params.meetingLink?.trim() || undefined,
+          meetingType: params.meetingType?.trim() || undefined,
         }),
       });
       setConfirmed(result);
       toast.success('Appointment booked successfully');
-      if (params.returnUrl && typeof window !== 'undefined') {
-        const url = new URL(params.returnUrl);
+      // Only http(s) targets; an unparsable returnUrl must not turn a
+      // successful booking into a "Booking failed" error.
+      const url = typeof window !== 'undefined' ? safeNavigableUrl(params.returnUrl) : null;
+      if (url) {
         url.searchParams.set('booked', 'true');
         url.searchParams.set('appointmentId', String(result.id ?? ''));
         setTimeout(() => {
@@ -692,6 +700,8 @@ export function FilledBooking({ params }: { params: FilledBookingParams }) {
                     setError('');
                   }}
                   onConfirm={() => void payAndBook()}
+                  meetingLink={params.meetingLink}
+                  meetingType={params.meetingType}
                 />
               </motion.div>
             ) : (
@@ -710,6 +720,8 @@ export function FilledBooking({ params }: { params: FilledBookingParams }) {
                     customerTimezone={customerTimezone}
                     onCustomerTimezoneChange={handleCustomerTimezoneChange}
                     leadLabel={params.leadLabel}
+                    meetingLink={params.meetingLink}
+                    meetingType={params.meetingType}
                     accentColor={primaryColor}
                   />
                 </div>

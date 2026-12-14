@@ -3,6 +3,13 @@ import { Building2, TrendingUp, Wallet } from 'lucide-react';
 
 export type PlanCardId = 'free' | 'pro' | 'scale';
 
+export type PlanFeatureIcon = 'check' | 'google' | 'outlook' | 'gmail' | 'whatsapp';
+
+export type PlanFeatureItem = {
+  label: string;
+  icon?: PlanFeatureIcon;
+};
+
 export type PlanCardDefinition = {
   id: PlanCardId;
   title: string;
@@ -12,7 +19,21 @@ export type PlanCardDefinition = {
   description: string;
   icon: LucideIcon;
   limits: string[];
+  features: PlanFeatureItem[];
 };
+
+/** Shared product features shown on every plan (limits still differ). */
+export const SHARED_PLAN_FEATURES: PlanFeatureItem[] = [
+  { label: 'Online & embed booking', icon: 'check' },
+  { label: 'Admin, manager & staff portals', icon: 'check' },
+  { label: 'Email reminders', icon: 'gmail' },
+  { label: 'WhatsApp reminders', icon: 'whatsapp' },
+  { label: 'Google Calendar sync', icon: 'google' },
+  { label: 'Microsoft Outlook sync', icon: 'outlook' },
+  { label: 'Waitlist & appointment lifecycle', icon: 'check' },
+  { label: 'Reports & real-time calendar', icon: 'check' },
+  { label: 'AI booking assistant', icon: 'check' },
+];
 
 export const PLAN_CARD_DEFINITIONS: PlanCardDefinition[] = [
   {
@@ -29,6 +50,7 @@ export const PLAN_CARD_DEFINITIONS: PlanCardDefinition[] = [
       '1 location',
       '5 services',
     ],
+    features: SHARED_PLAN_FEATURES,
   },
   {
     id: 'pro',
@@ -44,6 +66,7 @@ export const PLAN_CARD_DEFINITIONS: PlanCardDefinition[] = [
       '3 locations',
       '40 services',
     ],
+    features: SHARED_PLAN_FEATURES,
   },
   {
     id: 'scale',
@@ -59,6 +82,7 @@ export const PLAN_CARD_DEFINITIONS: PlanCardDefinition[] = [
       'Unlimited locations',
       'Unlimited services',
     ],
+    features: SHARED_PLAN_FEATURES,
   },
 ];
 

@@ -13,6 +13,8 @@ export type ManageAppointment = {
   serviceId: string;
   providerId: string;
   notes?: string | null;
+  meetingLink?: string | null;
+  meetingType?: string | null;
   remindersEnabled?: boolean;
   reminders?: ReminderScheduleItem[];
   canCancelOrReschedule?: boolean;

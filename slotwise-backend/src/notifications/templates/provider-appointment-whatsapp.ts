@@ -1,5 +1,6 @@
 import { NotificationType, formatReminderOffsetLabel } from '@pkg/shared-types';
 import type { AppointmentEmailData } from './appointment-emails';
+import { formatMeetingDetailsPlainWhatsApp } from './appointment-emails';
 import { formatAppointmentWhenPlain } from './format-appointment-when';
 
 const TITLES: Record<string, string> = {
@@ -55,6 +56,7 @@ export function providerAppointmentWhatsAppMessage(
     `*Customer:* ${data.customerName}`,
     ...contactLines,
     `*When:* ${when}`,
+    ...formatMeetingDetailsPlainWhatsApp(data),
   ];
 
   if (type !== NotificationType.CANCELLED && data.adminAppointmentUrl) {

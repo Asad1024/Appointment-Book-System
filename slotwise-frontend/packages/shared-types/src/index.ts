@@ -73,6 +73,89 @@ export enum AppointmentSource {
   API = 'api',
 }
 
+/** Payment lifecycle for appointments (including deposits). */
+export enum PaymentStatus {
+  NOT_REQUIRED = 'not_required',
+  PENDING = 'pending',
+  DEPOSIT_PAID = 'deposit_paid',
+  BALANCE_DUE = 'balance_due',
+  PAID = 'paid',
+  WAIVED = 'waived',
+  FAILED = 'failed',
+}
+
+/** How often a booked series repeats. */
+export enum RecurrenceFrequency {
+  NONE = 'none',
+  WEEKLY = 'weekly',
+  BIWEEKLY = 'biweekly',
+  MONTHLY = 'monthly',
+}
+
+export type RecurrenceRule = {
+  frequency: RecurrenceFrequency;
+  /** Total occurrences including the first (2–52). */
+  count: number;
+};
+
+export function chargeAmountCents(opts: {
+  priceCents: number | null | undefined;
+  depositCents: number | null | undefined;
+  collectDepositOnly?: boolean;
+}): { amountCents: number; paymentStatus: PaymentStatus } {
+  const price = Math.max(0, opts.priceCents ?? 0);
+  const deposit =
+    opts.depositCents != null && opts.depositCents > 0
+      ? Math.min(opts.depositCents, price || opts.depositCents)
+      : 0;
+
+  if (price <= 0 && deposit <= 0) {
+    return { amountCents: 0, paymentStatus: PaymentStatus.NOT_REQUIRED };
+  }
+
+  // Deposit is only charged when explicitly enabled (depositRequired).
+  if (opts.collectDepositOnly && deposit > 0) {
+    const balanceDue = price > deposit;
+    return {
+      amountCents: deposit,
+      paymentStatus: balanceDue ? PaymentStatus.DEPOSIT_PAID : PaymentStatus.PAID,
+    };
+  }
+
+  // Full price (ignore depositCents unless collectDepositOnly).
+  if (price > 0) {
+    return { amountCents: price, paymentStatus: PaymentStatus.PAID };
+  }
+
+  return { amountCents: deposit, paymentStatus: PaymentStatus.PAID };
+}
+
+export function expandRecurrenceStarts(
+  firstStartUtc: Date,
+  rule: RecurrenceRule,
+): Date[] {
+  const frequency = rule.frequency;
+  const count = Math.max(1, Math.min(52, Math.floor(rule.count || 1)));
+  if (frequency === RecurrenceFrequency.NONE || count <= 1) {
+    return [new Date(firstStartUtc)];
+  }
+
+  const starts: Date[] = [new Date(firstStartUtc)];
+  for (let i = 1; i < count; i++) {
+    const prev = starts[i - 1]!;
+    const next = new Date(prev);
+    if (frequency === RecurrenceFrequency.WEEKLY) {
+      next.setUTCDate(next.getUTCDate() + 7);
+    } else if (frequency === RecurrenceFrequency.BIWEEKLY) {
+      next.setUTCDate(next.getUTCDate() + 14);
+    } else if (frequency === RecurrenceFrequency.MONTHLY) {
+      next.setUTCMonth(next.getUTCMonth() + 1);
+    }
+    starts.push(next);
+  }
+  return starts;
+}
+
 export enum IntakeFieldType {
   TEXT = 'text',
   TEXTAREA = 'textarea',
